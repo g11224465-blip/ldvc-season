@@ -1,0 +1,556 @@
+// 排球臨打報名：GitHub Pages 靜態頁 + Firebase（Firestore + Auth）
+// 未填 firebase-config.js 時自動進入示範模式（localStorage），方便先看介面。
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
+const NET_LABEL = { female: "女網", male: "男網", mixed: "混排" };
+
+const cfg = window.FIREBASE_CONFIG || {};
+const DEMO = !cfg.apiKey || cfg.apiKey.includes("REPLACE");
+const ADMIN_EMAILS = (window.ADMIN_EMAILS || []).filter((e) => e && !e.includes("REPLACE"));
+
+const state = {
+  sessions: [],          // {id,title,date,startTime,endTime,location,netType,capacity,feeMale,feeFemale,formatDesc,note,status,deadlineISO,nextSeq}
+  publicSignups: [],     // {id,sessionId,uid,name,gender,seq}
+  privateSignups: [],    // {id,sessionId,uid,contact,note,paid,attended}（只有本人或管理者拿得到）
+  user: null,            // {uid,email,isAdmin}
+  demoAdmin: false,
+};
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), 3200);
+}
+function fmtDate(dateStr) {
+  const d = new Date(dateStr + "T00:00:00");
+  return `${d.getMonth() + 1}/${d.getDate()}（${WEEK[d.getDay()]}）`;
+}
+function fmtTime(t) { return (t || "").replace(":", ""); }
+function feeOf(session, gender) { return gender === "female" ? session.feeFemale : session.feeMale; }
+function feeText(session) {
+  if (session.feeMale === session.feeFemale) return `${session.feeMale} 元`;
+  return `女 ${session.feeFemale} 元／男 ${session.feeMale} 元`;
+}
+function signupsOf(sessionId) {
+  return state.publicSignups.filter((s) => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq);
+}
+function roster(session) {
+  const all = signupsOf(session.id);
+  return { confirmed: all.slice(0, session.capacity), waitlist: all.slice(session.capacity), all };
+}
+function isPast(session) {
+  return new Date(`${session.date}T${session.endTime || "23:59"}:00`) < new Date();
+}
+function signupOpen(session) {
+  return session.status === "open" && !isPast(session) && new Date(session.deadlineISO) > new Date();
+}
+function mySignup(sessionId) {
+  if (!state.user) return null;
+  return state.publicSignups.find((s) => s.sessionId === sessionId && s.uid === state.user.uid) || null;
+}
+function privateOf(id) { return state.privateSignups.find((s) => s.id === id) || null; }
+function isAdmin() { return DEMO ? state.demoAdmin : !!(state.user && state.user.isAdmin); }
+
+function announcement(session) {
+  const { confirmed, waitlist } = roster(session);
+  const remaining = Math.max(session.capacity - confirmed.length, 0);
+  const lines = [
+    `【徵】${fmtDate(session.date)} ${fmtTime(session.startTime)}-${fmtTime(session.endTime)}${NET_LABEL[session.netType]}臨打`,
+    `●地點：${session.location}`,
+    remaining > 0 ? `●缺額：${remaining} 名` : `●目前額滿，可排候補（候補 ${waitlist.length} 名）`,
+  ];
+  if (session.formatDesc) lines.push(`●賽制：${session.formatDesc}`);
+  lines.push(`●費用：${feeText(session)}`);
+  lines.push(`●報名：${location.href.split("#")[0]}`);
+  return lines.join("\n");
+}
+
+/* ---------- 示範模式資料層 ---------- */
+const DEMO_KEY = "volleyball-signup-demo-v1";
+function nextSaturday(offsetWeeks = 0) {
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + ((6 - d.getDay() + 7) % 7 || 7) + offsetWeeks * 7);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function demoSeed() {
+  const sat = nextSaturday();
+  const deadline = new Date(sat + "T09:00:00").toISOString();
+  const sessions = [
+    { id: "demo-f", title: "", date: sat, startTime: "12:10", endTime: "15:10", location: "羅東高中體育館", netType: "female", capacity: 18, feeMale: 150, feeFemale: 120, formatDesc: "18人3隊循環賽或15人制分組（現場抽籤分組）", note: "", status: "open", deadlineISO: deadline, nextSeq: 4 },
+    { id: "demo-m", title: "", date: sat, startTime: "15:10", endTime: "18:10", location: "羅東高中體育館", netType: "male", capacity: 18, feeMale: 150, feeFemale: 150, formatDesc: "18人3隊循環賽或15人制分組（現場抽籤分組）", note: "", status: "open", deadlineISO: deadline, nextSeq: 3 },
+  ];
+  const pub = [], priv = [];
+  [["demo-f", "示範小芬", "female"], ["demo-f", "示範阿哲", "male"], ["demo-f", "示範小宇", "female"],
+   ["demo-m", "示範大雄", "male"], ["demo-m", "示範阿凱", "male"]].forEach(([sid, name, gender], i) => {
+    const uid = "demo-user-" + i, id = `${sid}_${uid}`;
+    const seq = pub.filter((s) => s.sessionId === sid).length + 1;
+    pub.push({ id, sessionId: sid, uid, name, gender, seq });
+    priv.push({ id, sessionId: sid, uid, contact: "LINE: demo" + i, note: "", paid: false, attended: false });
+  });
+  return { sessions, publicSignups: pub, privateSignups: priv };
+}
+const DemoStore = {
+  load() {
+    try {
+      const raw = localStorage.getItem(DEMO_KEY);
+      if (raw) return JSON.parse(raw);
+    } catch (e) { /* ignore */ }
+    const seed = demoSeed(); this.save(seed); return seed;
+  },
+  save(data) { localStorage.setItem(DEMO_KEY, JSON.stringify(data)); },
+  uid() {
+    let u = localStorage.getItem(DEMO_KEY + "-uid");
+    if (!u) { u = "demo-" + Math.random().toString(36).slice(2, 10); localStorage.setItem(DEMO_KEY + "-uid", u); }
+    return u;
+  },
+};
+function demoPersist() {
+  DemoStore.save({ sessions: state.sessions, publicSignups: state.publicSignups, privateSignups: state.privateSignups });
+}
+
+/* ---------- Firebase 資料層 ---------- */
+let fb = null;
+async function initFirebase() {
+  const [{ initializeApp }, authMod, fsMod] = await Promise.all([
+    import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
+    import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js"),
+    import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"),
+  ]);
+  const app = initializeApp(cfg);
+  fb = { auth: authMod.getAuth(app), db: fsMod.getFirestore(app), A: authMod, F: fsMod };
+  const { A, F, db } = fb;
+
+  A.onAuthStateChanged(fb.auth, async (user) => {
+    if (!user) { await A.signInAnonymously(fb.auth); return; }
+    state.user = { uid: user.uid, email: user.email || "", isAdmin: ADMIN_EMAILS.includes(user.email || "") };
+    subscribeSignups();
+    render();
+  });
+
+  // 只訂閱近兩週起的場次與其名單，避免歷史資料累積後每次開頁讀取量暴增（免費額度保護）。
+  const cutoff = new Date(Date.now() - 14 * 86400000);
+  const p = (n) => String(n).padStart(2, "0");
+  const cutoffStr = `${cutoff.getFullYear()}-${p(cutoff.getMonth() + 1)}-${p(cutoff.getDate())}`;
+  F.onSnapshot(F.query(F.collection(db, "sessions"), F.where("date", ">=", cutoffStr), F.orderBy("date")), (snap) => {
+    state.sessions = snap.docs.map((d) => {
+      const v = d.data();
+      return { id: d.id, ...v, deadlineISO: v.deadlineTs?.toDate ? v.deadlineTs.toDate().toISOString() : new Date().toISOString() };
+    });
+    subscribeSignups();
+    render();
+  }, (e) => toast("讀取場次失敗：" + e.message));
+}
+let unsubPublic = null, unsubPrivate = null, subscribedKey = "";
+function subscribeSignups() {
+  if (!fb) return;
+  const { F, db } = fb;
+  const ids = state.sessions.slice(0, 30).map((s) => s.id);
+  const key = ids.join(",") + "|" + (state.user ? state.user.uid + state.user.isAdmin : "");
+  if (key === subscribedKey) return;
+  subscribedKey = key;
+  if (unsubPublic) unsubPublic();
+  if (unsubPrivate) unsubPrivate();
+  if (!ids.length) { state.publicSignups = []; state.privateSignups = []; return; }
+  unsubPublic = F.onSnapshot(
+    F.query(F.collection(db, "signups_public"), F.where("sessionId", "in", ids)),
+    (snap) => { state.publicSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() })); render(); },
+    (e) => toast("讀取名單失敗：" + e.message));
+  if (!state.user) return;
+  const q = state.user.isAdmin
+    ? F.query(F.collection(db, "signups_private"), F.where("sessionId", "in", ids))
+    : F.query(F.collection(db, "signups_private"), F.where("uid", "==", state.user.uid));
+  unsubPrivate = F.onSnapshot(q, (snap) => {
+    state.privateSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    render();
+  }, () => { /* 非管理者讀不到別人的聯絡方式是正常現象 */ });
+}
+
+/* ---------- 寫入操作（示範／正式共用介面） ---------- */
+async function opSignup(session, { name, gender, contact, note }, manualUid = null) {
+  const uid = manualUid || state.user.uid;
+  const id = `${session.id}_${uid}`;
+  if (DEMO) {
+    if (state.publicSignups.some((s) => s.id === id)) throw new Error("你已經報名這場了");
+    const seq = session.nextSeq;
+    session.nextSeq += 1;
+    state.publicSignups.push({ id, sessionId: session.id, uid, name, gender, seq });
+    state.privateSignups.push({ id, sessionId: session.id, uid, contact, note, paid: false, attended: false });
+    demoPersist(); render();
+    return seq;
+  }
+  const { F, db } = fb;
+  let seq = null;
+  await F.runTransaction(db, async (tx) => {
+    const sRef = F.doc(db, "sessions", session.id);
+    const pubRef = F.doc(db, "signups_public", id);
+    const privRef = F.doc(db, "signups_private", id);
+    const [sSnap, pubSnap] = await Promise.all([tx.get(sRef), tx.get(pubRef)]);
+    if (!sSnap.exists()) throw new Error("場次不存在");
+    const s = sSnap.data();
+    if (s.status !== "open" || s.deadlineTs.toDate() <= new Date()) throw new Error("這場已截止報名");
+    if (pubSnap.exists()) throw new Error("你已經報名這場了");
+    seq = s.nextSeq;
+    tx.set(pubRef, { sessionId: session.id, uid, name, gender, seq, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.set(privRef, { sessionId: session.id, uid, contact, note, paid: false, attended: false, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.update(sRef, { nextSeq: seq + 1 });
+  });
+  return seq;
+}
+
+async function opCancel(signup) {
+  if (DEMO) {
+    state.publicSignups = state.publicSignups.filter((s) => s.id !== signup.id);
+    state.privateSignups = state.privateSignups.filter((s) => s.id !== signup.id);
+    demoPersist(); render(); return;
+  }
+  const { F, db } = fb;
+  const batch = F.writeBatch(db);
+  batch.delete(F.doc(db, "signups_public", signup.id));
+  batch.delete(F.doc(db, "signups_private", signup.id));
+  await batch.commit();
+}
+
+async function opUpdateSignup(signup, { name, gender, contact, note }) {
+  if (DEMO) {
+    Object.assign(signup, { name, gender });
+    const p = privateOf(signup.id); if (p) Object.assign(p, { contact, note });
+    demoPersist(); render(); return;
+  }
+  const { F, db } = fb;
+  const batch = F.writeBatch(db);
+  batch.update(F.doc(db, "signups_public", signup.id), { name, gender, updatedAt: F.serverTimestamp() });
+  batch.update(F.doc(db, "signups_private", signup.id), { contact, note, updatedAt: F.serverTimestamp() });
+  await batch.commit();
+}
+
+async function opTogglePrivate(signupId, field, value) {
+  if (DEMO) {
+    const p = privateOf(signupId); if (p) p[field] = value;
+    demoPersist(); render(); return;
+  }
+  const { F, db } = fb;
+  await F.updateDoc(F.doc(db, "signups_private", signupId), { [field]: value, updatedAt: F.serverTimestamp() });
+}
+
+async function opSaveSession(data, existingId = null) {
+  if (DEMO) {
+    if (existingId) Object.assign(state.sessions.find((s) => s.id === existingId), data);
+    else state.sessions.push({ id: "demo-" + Date.now(), nextSeq: 1, ...data });
+    state.sessions.sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+    demoPersist(); render(); return;
+  }
+  const { F, db } = fb;
+  const payload = { ...data, deadlineTs: F.Timestamp.fromDate(new Date(data.deadlineISO)), updatedAt: F.serverTimestamp() };
+  delete payload.deadlineISO;
+  if (existingId) await F.updateDoc(F.doc(db, "sessions", existingId), payload);
+  else await F.addDoc(F.collection(db, "sessions"), { ...payload, nextSeq: 1, createdAt: F.serverTimestamp(), createdBy: state.user.email });
+}
+
+async function opDeleteSession(session) {
+  if (DEMO) {
+    state.sessions = state.sessions.filter((s) => s.id !== session.id);
+    state.publicSignups = state.publicSignups.filter((s) => s.sessionId !== session.id);
+    state.privateSignups = state.privateSignups.filter((s) => s.sessionId !== session.id);
+    demoPersist(); render(); return;
+  }
+  const { F, db } = fb;
+  const batch = F.writeBatch(db);
+  signupsOf(session.id).forEach((s) => {
+    batch.delete(F.doc(db, "signups_public", s.id));
+    batch.delete(F.doc(db, "signups_private", s.id));
+  });
+  batch.delete(F.doc(db, "sessions", session.id));
+  await batch.commit();
+}
+
+/* ---------- 畫面 ---------- */
+function render() {
+  $("#demoBanner").hidden = !DEMO;
+  $("#modeLine").textContent = DEMO
+    ? "示範模式（資料只存本機）"
+    : isAdmin() ? `管理模式：${state.user.email}` : "球友報名頁";
+  $("#adminBtn").textContent = DEMO
+    ? (state.demoAdmin ? "離開示範管理" : "示範管理模式")
+    : isAdmin() ? "登出管理" : "管理模式";
+  $("#newSessionBtn").hidden = !isAdmin();
+
+  const list = [...state.sessions].sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+  const visible = list.filter((s) => !isPast(s) || isAdmin());
+  $("#emptyState").hidden = visible.length > 0;
+  $("#sessionList").innerHTML = visible.map(sessionCard).join("");
+}
+
+function sessionCard(session) {
+  const { confirmed, waitlist } = roster(session);
+  const open = signupOpen(session);
+  const remaining = Math.max(session.capacity - confirmed.length, 0);
+  const pct = Math.min(100, Math.round((confirmed.length / Math.max(session.capacity, 1)) * 100));
+  const mine = mySignup(session.id);
+  const deadline = new Date(session.deadlineISO);
+  const statusBadge = isPast(session)
+    ? `<span class="badge badge-closed">已結束</span>`
+    : !open ? `<span class="badge badge-closed">已截止</span>`
+    : remaining === 0 ? `<span class="badge badge-full">額滿候補中</span>`
+    : `<span class="badge badge-open">報名中</span>`;
+  return `
+  <article class="card session-card ${isPast(session) ? "past" : ""}">
+    <div class="session-head">
+      <span class="session-date">${fmtDate(session.date)} ${session.startTime}–${session.endTime}</span>
+      <span class="badge badge-${session.netType}">${NET_LABEL[session.netType]}</span>
+      ${statusBadge}
+      ${mine ? `<span class="tag">你已報名</span>` : ""}
+    </div>
+    <div class="session-meta">
+      地點：${esc(session.location)}<br>
+      費用：${feeText(session)}${session.formatDesc ? `<br>賽制：${esc(session.formatDesc)}` : ""}
+      ${session.note ? `<br>備註：${esc(session.note)}` : ""}
+      <br>報名截止：${deadline.getMonth() + 1}/${deadline.getDate()} ${String(deadline.getHours()).padStart(2, "0")}:${String(deadline.getMinutes()).padStart(2, "0")}
+    </div>
+    <div class="progress ${remaining === 0 ? "full" : ""}"><div style="width:${pct}%"></div></div>
+    <div class="count-line">正式 ${confirmed.length}／${session.capacity} 人
+      ${remaining > 0 ? `・缺額 ${remaining} 名` : `・<span class="wait">候補 ${waitlist.length} 名</span>`}
+    </div>
+    <div class="session-actions">
+      ${open && !mine ? `<button class="btn btn-primary" data-act="signup" data-id="${session.id}">我要報名</button>` : ""}
+      <button class="btn" data-act="roster" data-id="${session.id}">查看名單</button>
+      <button class="btn" data-act="announce" data-id="${session.id}">複製 LINE 公告</button>
+      ${isAdmin() ? `
+        <button class="btn" data-act="manual" data-id="${session.id}">手動加人</button>
+        <button class="btn" data-act="edit-session" data-id="${session.id}">編輯場次</button>
+        <button class="btn" data-act="export" data-id="${session.id}">匯出名單 CSV</button>
+        <button class="btn btn-danger" data-act="delete-session" data-id="${session.id}">刪除場次</button>` : ""}
+    </div>
+  </article>`;
+}
+
+function openModal(title, html) {
+  $("#modalTitle").textContent = title;
+  $("#modalBody").innerHTML = html;
+  $("#modalBackdrop").hidden = false;
+}
+function closeModal() { $("#modalBackdrop").hidden = true; $("#modalBody").innerHTML = ""; }
+$("#modalClose").addEventListener("click", closeModal);
+$("#modalBackdrop").addEventListener("click", (e) => { if (e.target.id === "modalBackdrop") closeModal(); });
+
+function rosterHTML(session) {
+  const { confirmed, waitlist } = roster(session);
+  const row = (s, i) => {
+    const mine = state.user && s.uid === state.user.uid;
+    const priv = privateOf(s.id);
+    const adminBits = isAdmin() && priv ? `
+      <div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
+      <div class="checks">
+        <label><input type="checkbox" data-toggle="paid" data-id="${s.id}" ${priv.paid ? "checked" : ""}> 已繳費（${feeOf(session, s.gender)} 元）</label>
+        <label><input type="checkbox" data-toggle="attended" data-id="${s.id}" ${priv.attended ? "checked" : ""}> 已到場</label>
+      </div>` : "";
+    const actions = [];
+    if (mine || isAdmin()) actions.push(`<button class="btn btn-small" data-act="edit-signup" data-id="${s.id}">編輯</button>`);
+    if (mine) actions.push(`<button class="btn btn-small btn-danger" data-act="cancel-mine" data-id="${s.id}">取消我的報名</button>`);
+    else if (isAdmin()) actions.push(`<button class="btn btn-small btn-danger" data-act="cancel-admin" data-id="${s.id}">移除</button>`);
+    return `<li class="${mine ? "mine" : ""}">
+      <span class="row-actions">${actions.join("")}</span>
+      ${i + 1}. ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>
+      ${mine ? `<span class="tag">我</span>` : ""}${adminBits}
+    </li>`;
+  };
+  return `<div class="roster">
+    <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${NET_LABEL[session.netType]}</p>
+    <h4>正式名單（${confirmed.length}／${session.capacity}）</h4>
+    ${confirmed.length ? `<ol>${confirmed.map(row).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
+    <h4>候補名單（${waitlist.length}）</h4>
+    ${waitlist.length ? `<ol>${waitlist.map(row).join("")}</ol>` : `<p class="muted">目前沒有候補</p>`}
+  </div>`;
+}
+function showRoster(session) {
+  openModal("報名名單", rosterHTML(session));
+  $("#modalBody").querySelectorAll("[data-toggle]").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      try { await opTogglePrivate(cb.dataset.id, cb.dataset.toggle, cb.checked); }
+      catch (e) { toast("更新失敗：" + e.message); cb.checked = !cb.checked; }
+    }));
+  $("#modalBody").querySelectorAll("[data-act]").forEach((b) =>
+    b.addEventListener("click", () => handleAction(b.dataset.act, b.dataset.id, session)));
+}
+
+function signupForm(session, existing = null, manual = false) {
+  const priv = existing ? privateOf(existing.id) : null;
+  const { confirmed } = roster(session);
+  const full = !existing && confirmed.length >= session.capacity;
+  openModal(existing ? "編輯報名" : manual ? "手動加人" : "我要報名", `
+  <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${NET_LABEL[session.netType]}・費用 ${feeText(session)}
+  ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
+  <form id="signupForm">
+    <div class="field"><label>姓名（公開名單顯示）</label>
+      <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
+    <div class="field"><label>性別（決定費用）</label>
+      <div class="radio-row">
+        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（${session.feeFemale} 元）</label>
+        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（${session.feeMale} 元）</label>
+      </div></div>
+    <div class="field"><label>聯絡方式（只有管理者看得到）</label>
+      <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
+    <div class="field"><label>備註（選填）</label>
+      <input type="text" name="note" maxlength="200" value="${esc(priv?.note || "")}" placeholder="例：晚到 10 分鐘"></div>
+    <div class="form-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="submit" class="btn btn-primary">${existing ? "儲存" : "送出報名"}</button>
+    </div>
+  </form>`);
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#signupForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = { name: fd.get("name").trim(), gender: fd.get("gender"), contact: fd.get("contact").trim(), note: fd.get("note").trim() };
+    const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try {
+      if (existing) { await opUpdateSignup(existing, data); toast("已更新報名資料"); }
+      else {
+        const seq = await opSignup(session, data, manual ? "manual-" + Math.random().toString(36).slice(2, 10) : null);
+        toast(seq <= session.capacity ? "報名成功，正式名單見！" : "已排入候補，有人取消會自動遞補");
+      }
+      closeModal(); render();
+    } catch (err) { toast(err.message || "送出失敗，請再試一次"); btn.disabled = false; }
+  });
+}
+
+function sessionForm(existing = null) {
+  const d = existing || { date: nextSaturday(), startTime: "12:10", endTime: "15:10", location: "羅東高中體育館", netType: "female", capacity: 18, feeMale: 150, feeFemale: 120, formatDesc: "18人3隊循環賽或15人制分組（現場抽籤分組）", note: "", status: "open", deadlineISO: new Date(nextSaturday() + "T09:00:00").toISOString() };
+  const deadlineLocal = new Date(new Date(d.deadlineISO).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  openModal(existing ? "編輯場次" : "新增場次", `
+  <form id="sessionForm">
+    <div class="grid2">
+      <div class="field"><label>日期</label><input type="date" name="date" required value="${d.date}"></div>
+      <div class="field"><label>網別</label><select name="netType">
+        ${Object.entries(NET_LABEL).map(([v, l]) => `<option value="${v}" ${d.netType === v ? "selected" : ""}>${l}</option>`).join("")}
+      </select></div>
+      <div class="field"><label>開始時間</label><input type="time" name="startTime" required value="${d.startTime}"></div>
+      <div class="field"><label>結束時間</label><input type="time" name="endTime" required value="${d.endTime}"></div>
+    </div>
+    <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
+    <div class="grid2">
+      <div class="field"><label>名額</label><input type="number" name="capacity" required min="1" max="100" value="${d.capacity}"></div>
+      <div class="field"><label>狀態</label><select name="status">
+        <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
+        <option value="closed" ${d.status === "closed" ? "selected" : ""}>關閉報名</option>
+      </select></div>
+      <div class="field"><label>費用（男）</label><input type="number" name="feeMale" required min="0" value="${d.feeMale}"></div>
+      <div class="field"><label>費用（女）</label><input type="number" name="feeFemale" required min="0" value="${d.feeFemale}"></div>
+    </div>
+    <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${deadlineLocal}"></div>
+    <div class="field"><label>賽制說明</label><input type="text" name="formatDesc" maxlength="120" value="${esc(d.formatDesc)}"></div>
+    <div class="field"><label>備註</label><textarea name="note" maxlength="300">${esc(d.note)}</textarea></div>
+    <div class="form-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="submit" class="btn btn-primary">儲存場次</button>
+    </div>
+  </form>`);
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#sessionForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = {
+      title: "", date: fd.get("date"), startTime: fd.get("startTime"), endTime: fd.get("endTime"),
+      location: fd.get("location").trim(), netType: fd.get("netType"),
+      capacity: Number(fd.get("capacity")), feeMale: Number(fd.get("feeMale")), feeFemale: Number(fd.get("feeFemale")),
+      formatDesc: fd.get("formatDesc").trim(), note: fd.get("note").trim(), status: fd.get("status"),
+      deadlineISO: new Date(fd.get("deadline")).toISOString(),
+    };
+    if (data.endTime <= data.startTime) { toast("結束時間要晚於開始時間"); return; }
+    const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try { await opSaveSession(data, existing?.id || null); toast("場次已儲存"); closeModal(); render(); }
+    catch (err) { toast("儲存失敗：" + err.message); btn.disabled = false; }
+  });
+}
+
+function exportCSV(session) {
+  const { confirmed, waitlist } = roster(session);
+  const rows = [["狀態", "順序", "姓名", "性別", "費用", "聯絡方式", "備註", "已繳費", "已到場"]];
+  const push = (s, i, st) => {
+    const p = privateOf(s.id) || {};
+    rows.push([st, i + 1, s.name, s.gender === "female" ? "女" : "男", feeOf(session, s.gender), p.contact || "", p.note || "", p.paid ? "是" : "", p.attended ? "是" : ""]);
+  };
+  confirmed.forEach((s, i) => push(s, i, "正式"));
+  waitlist.forEach((s, i) => push(s, i, "候補"));
+  const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `臨打名單-${session.date}-${NET_LABEL[session.netType]}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+async function handleAction(act, id, sessionCtx = null) {
+  const session = sessionCtx || state.sessions.find((s) => s.id === id);
+  try {
+    if (act === "signup") signupForm(session);
+    else if (act === "manual") signupForm(session, null, true);
+    else if (act === "roster") showRoster(session);
+    else if (act === "edit-session") sessionForm(session);
+    else if (act === "export") exportCSV(session);
+    else if (act === "announce") {
+      const text = announcement(session);
+      openModal("LINE 公告文", `<div class="announce-box">${esc(text)}</div>
+        <div class="form-actions"><button class="btn" data-close>關閉</button>
+        <button class="btn btn-teal" id="copyAnnounce">複製公告</button></div>`);
+      $("#modalBody [data-close]").addEventListener("click", closeModal);
+      $("#copyAnnounce").addEventListener("click", async () => {
+        try { await navigator.clipboard.writeText(text); toast("公告已複製，貼到 LINE 即可"); }
+        catch (e) { toast("複製失敗，請長按選取文字複製"); }
+      });
+    }
+    else if (act === "delete-session") {
+      if (confirm(`確定刪除 ${fmtDate(session.date)} ${NET_LABEL[session.netType]} 這場與全部名單？此動作無法復原。`)) {
+        await opDeleteSession(session); toast("場次已刪除"); render();
+      }
+    }
+    else if (act === "edit-signup") {
+      const s = state.publicSignups.find((x) => x.id === id);
+      signupForm(state.sessions.find((x) => x.id === s.sessionId), s);
+    }
+    else if (act === "cancel-mine" || act === "cancel-admin") {
+      const s = state.publicSignups.find((x) => x.id === id);
+      if (confirm(act === "cancel-mine" ? "確定取消你的報名？" : `確定移除 ${s.name} 的報名？`)) {
+        await opCancel(s); toast("已取消報名，候補將自動遞補"); closeModal(); render();
+      }
+    }
+  } catch (e) { toast(e.message || "操作失敗"); }
+}
+$("#sessionList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-act]");
+  if (b) handleAction(b.dataset.act, b.dataset.id);
+});
+$("#newSessionBtn").addEventListener("click", () => sessionForm());
+$("#resetDemoBtn")?.addEventListener("click", () => {
+  localStorage.removeItem(DEMO_KEY);
+  const data = DemoStore.load();
+  Object.assign(state, data); render(); toast("示範資料已重置");
+});
+$("#adminBtn").addEventListener("click", async () => {
+  if (DEMO) { state.demoAdmin = !state.demoAdmin; render(); toast(state.demoAdmin ? "已進入示範管理模式" : "已離開示範管理模式"); return; }
+  if (!fb) return;
+  const { A } = fb;
+  try {
+    if (isAdmin()) { await A.signOut(fb.auth); toast("已登出管理模式"); }
+    else {
+      const provider = new A.GoogleAuthProvider();
+      const cred = await A.signInWithPopup(fb.auth, provider);
+      if (!ADMIN_EMAILS.includes(cred.user.email || "")) {
+        toast("這個 Google 帳號不是管理者");
+        await A.signOut(fb.auth);
+      } else toast("已進入管理模式");
+    }
+  } catch (e) { toast("登入失敗：" + e.message); }
+});
+
+/* ---------- 啟動 ---------- */
+(async function init() {
+  if (DEMO) {
+    Object.assign(state, DemoStore.load());
+    state.user = { uid: DemoStore.uid(), email: "", isAdmin: false };
+    render();
+  } else {
+    try { await initFirebase(); }
+    catch (e) { toast("Firebase 連線失敗，請檢查 firebase-config.js：" + e.message); }
+  }
+})();

@@ -1,0 +1,101 @@
+rules_version = '2';
+// 排球臨打報名 Firestore 安全規則
+// 使用前：把下面 REPLACE_WITH_ADMIN_GMAIL 換成管理者 Gmail（與 firebase-config.js 的 ADMIN_EMAILS 一致），
+// 再到 Firebase 主控台 > Firestore Database > 規則，整份貼上並發布。
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email in ['REPLACE_WITH_ADMIN_GMAIL'];
+    }
+    function signedIn() { return request.auth != null; }
+    function str(v, max) { return v is string && v.size() <= max; }
+
+    function validSession(d) {
+      return d.keys().hasOnly(['title','date','startTime','endTime','location','netType',
+              'capacity','feeMale','feeFemale','formatDesc','note','status','deadlineTs',
+              'nextSeq','createdAt','updatedAt','createdBy'])
+        && str(d.title, 60) && str(d.date, 10) && str(d.startTime, 5) && str(d.endTime, 5)
+        && str(d.location, 60) && d.netType in ['female','male','mixed']
+        && d.capacity is int && d.capacity >= 1 && d.capacity <= 100
+        && d.feeMale is int && d.feeMale >= 0 && d.feeMale <= 10000
+        && d.feeFemale is int && d.feeFemale >= 0 && d.feeFemale <= 10000
+        && str(d.formatDesc, 120) && str(d.note, 300)
+        && d.status in ['open','closed']
+        && d.deadlineTs is timestamp
+        && d.nextSeq is int && d.nextSeq >= 1;
+    }
+
+    // 場次：所有人可讀；只有管理者可建立/編輯/刪除。
+    // 例外：球友報名時的交易只能把 nextSeq 加 1（取號），且場次須開放且未截止。
+    match /sessions/{sessionId} {
+      allow read: if true;
+      allow create: if isAdmin() && validSession(request.resource.data)
+        && request.resource.data.nextSeq == 1;
+      allow delete: if isAdmin();
+      allow update: if (isAdmin() && validSession(request.resource.data)
+          && request.resource.data.nextSeq >= resource.data.nextSeq)
+        || (signedIn()
+          && resource.data.status == 'open'
+          && request.time < resource.data.deadlineTs
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextSeq'])
+          && request.resource.data.nextSeq == resource.data.nextSeq + 1);
+    }
+
+    function sessionForSignup(d) {
+      return get(/databases/$(database)/documents/sessions/$(d.sessionId)).data;
+    }
+    function signupWindowOpen(d, checkSeq) {
+      let s = sessionForSignup(d);
+      return s.status == 'open'
+        && request.time < s.deadlineTs
+        && (!checkSeq || d.seq == s.nextSeq);
+    }
+
+    // 公開名單：所有人可讀（只有姓名/性別/順序）。
+    match /signups_public/{signupId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['sessionId','uid','name','gender','seq','createdAt','updatedAt'])
+        && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
+        && (isAdmin() || request.resource.data.uid == request.auth.uid)
+        && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
+        && request.resource.data.gender in ['female','male']
+        && request.resource.data.seq is int && request.resource.data.seq >= 1
+        && request.resource.data.createdAt == request.time
+        && signupWindowOpen(request.resource.data, true);
+      allow update: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','updatedAt'])
+          && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
+          && request.resource.data.gender in ['female','male']);
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // 私人名單：聯絡方式/備註/繳費/到場，只有本人與管理者可讀。
+    match /signups_private/{signupId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','paid','attended','createdAt','updatedAt'])
+        && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
+        && (isAdmin() || request.resource.data.uid == request.auth.uid)
+        && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
+        && str(request.resource.data.note, 200)
+        && request.resource.data.paid == false
+        && request.resource.data.attended == false
+        && request.resource.data.createdAt == request.time
+        && signupWindowOpen(request.resource.data, false);
+      allow update: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','updatedAt'])
+          && str(request.resource.data.contact, 60)
+          && str(request.resource.data.note, 200));
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+  }
+}

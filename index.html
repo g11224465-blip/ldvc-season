@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>排球臨打報名</title>
+<meta name="description" content="排球臨打場次報名、候補與名單查詢">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <div class="brand">
+      <svg class="ball" viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="21" fill="#fff"/><path d="M24 3c6 6 9 13 9 21M3 24c7-2 14-2 21 1 8 3 14 9 18 17M10 8c8 4 13 10 15 18 1 7-1 14-6 19" fill="none" stroke="#0f766e" stroke-width="3"/></svg>
+      <div>
+        <h1>排球臨打報名</h1>
+        <p id="modeLine">載入中…</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="adminBtn" class="btn btn-ghost" type="button">管理模式</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="demoBanner" class="banner" hidden>
+    <strong>示範模式</strong>：尚未填入 Firebase 設定，目前名單只存在這台裝置的瀏覽器，球友看不到。完成 SETUP.md 的設定後即為正式版。
+    <button id="resetDemoBtn" class="btn btn-small" type="button">重置示範資料</button>
+  </section>
+
+  <section class="toolbar">
+    <div>
+      <h2>近期場次</h2>
+      <p class="muted">額滿自動排候補，有人取消會依報名順序自動遞補。</p>
+    </div>
+    <button id="newSessionBtn" class="btn btn-primary" type="button" hidden>＋ 新增場次</button>
+  </section>
+
+  <section id="sessionList" class="session-list" aria-live="polite"></section>
+  <p id="emptyState" class="empty" hidden>目前沒有開放報名的場次。</p>
+
+  <section class="howto card">
+    <h3>報名說明</h3>
+    <ul>
+      <li>不用註冊帳號，填姓名、性別與聯絡方式即可報名。</li>
+      <li>公開名單只顯示姓名與性別；聯絡方式只有管理者看得到。</li>
+      <li>取消報名請用同一台裝置開啟本頁，在名單中點「取消我的報名」；換裝置無法取消時請聯絡管理者。</li>
+      <li>費用於現場繳交，金額依場次公告。</li>
+    </ul>
+  </section>
+</main>
+
+<div id="modalBackdrop" class="backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 id="modalTitle"></h3>
+      <button id="modalClose" class="icon-btn" type="button" aria-label="關閉">✕</button>
+    </div>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="firebase-config.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
