@@ -103,7 +103,10 @@ service cloud.firestore {
     // 開放報名 email 訂閱：任何人可訂閱自己的信箱，只有管理者可讀清單。
     match /subscribers/{email} {
       allow read: if isAdmin();
-      allow create, update: if request.resource.data.keys().hasOnly(['email','createdAt'])
+      allow create, update: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == email
+        && request.resource.data.keys().hasOnly(['email','createdAt'])
         && request.resource.data.email == email
         && str(email, 120);
       allow delete: if isAdmin();

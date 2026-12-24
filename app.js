@@ -415,8 +415,7 @@ function rosterHTML(session) {
     confirmed.forEach((s) => { const f = feeOf(session, s.gender); due += f;
       if (privateOf(s.id)?.paid) got += f; else unpaid.push(s.name); });
     return `<p class="muted">💰 應收 ${due} 元・已收 ${got} 元・未收 ${due - got} 元
-      ${unpaid.length ? `<button class="btn btn-small" id="copyUnpaidBtn" type="button">複製未繳名單</button>` : ""}</p>
-      <script>window.__unpaid=${JSON.stringify(unpaid)}</` + `script>`;
+      ${unpaid.length ? `<button class="btn btn-small" id="copyUnpaidBtn" type="button">複製未繳名單</button>` : ""}</p>`;
   })();
   return `<div class="roster">
     <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${netLabel(session.netType)}</p>
@@ -430,7 +429,8 @@ function rosterHTML(session) {
 function showRoster(session) {
   openModal("報名名單", rosterHTML(session));
   $("#copyUnpaidBtn")?.addEventListener("click", async () => {
-    const names = window.__unpaid || [];
+    const { confirmed } = roster(session);
+    const names = confirmed.filter((s) => !privateOf(s.id)?.paid).map((s) => s.name);
     await navigator.clipboard.writeText(
       `🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} 尚未繳費：${names.join("、")}，請記得繳費喔，謝謝！`);
     toast("未繳名單已複製");
@@ -562,7 +562,11 @@ function exportCSV(session) {
   };
   confirmed.forEach((s, i) => push(s, i, "正式"));
   waitlist.forEach((s, i) => push(s, i, "候補"));
-  const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  const csv = "\ufeff" + rows.map((r) => r.map((c) => {
+    let v = String(c);
+    if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+    return `"${v.replace(/"/g, '""')}"`;
+  }).join(",")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
   a.download = `臨打名單-${session.date}-${netLabel(session.netType)}.csv`;
