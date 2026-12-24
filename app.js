@@ -116,12 +116,17 @@ function demoPersist() {
 /* ---------- Firebase 資料層 ---------- */
 let fb = null;
 async function initFirebase() {
-  const [{ initializeApp }, authMod, fsMod] = await Promise.all([
+  const [{ initializeApp }, authMod, fsMod, acMod] = await Promise.all([
     import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js"),
     import("https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js"),
     import("https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js"),
+    import("https://www.gstatic.com/firebasejs/10.14.1/firebase-app-check.js"),
   ]);
   const app = initializeApp(cfg);
+  acMod.initializeAppCheck(app, {
+    provider: new acMod.ReCaptchaEnterpriseProvider("6Lfh9k8uAAAAAN1kuc_Lj7Cz9xFcqC5z9L_gg6Bz"),
+    isTokenAutoRefreshEnabled: true,
+  });
   fb = { auth: authMod.getAuth(app), db: fsMod.getFirestore(app), A: authMod, F: fsMod };
   const { A, F, db } = fb;
 
