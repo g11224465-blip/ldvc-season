@@ -932,27 +932,42 @@ function aiChatModal() {
     log.scrollTop = log.scrollHeight;
   });
 }
-async function aiAnnounce(session) {
-  openModal("AI 公告文案", `<p class="muted">生成中…</p>`);
-  try {
-    const sameDay = state.sessions.filter((s) => s.date === session.date);
-    const detail = sameDay.map((s) => {
-      const { confirmed, waitlist } = roster(s);
-      return `${s.startTime}–${s.endTime} ${netLabel(s.netType)} 地點:${s.location} 費用:女${s.feeFemale}/男${s.feeMale} ` +
-        `正式${confirmed.length}/${s.capacity} 缺額${Math.max(0, s.capacity - confirmed.length)} 候補${waitlist.length} ` +
-        `賽制:${s.formatDesc || "現場分組"} 狀態:${s.status === "open" ? "開放報名" : s.status === "draft" ? "尚未開放" : "已關閉"}`;
-    }).join("\n");
-    const text = await callAi("announce", { context:
-      `日期:${fmtDate(session.date)}\n當天共 ${sameDay.length} 場:\n${detail}\n報名連結:${location.origin}${location.pathname}\n` +
-      `請把當天所有場次寫在同一則公告裡,每場分段列出時間、網別、缺額和費用。` });
-    openModal("AI 公告文案", `
-      <textarea id="aiAnnounceText" rows="14" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
-      <div class="form-actions"><button class="btn btn-primary" id="aiAnnounceCopy">複製公告</button></div>`);
-    $("#aiAnnounceCopy").addEventListener("click", async () => {
-      await navigator.clipboard.writeText($("#aiAnnounceText").value);
-      toast("公告已複製，貼到 LINE 群吧");
-    });
-  } catch (err) { openModal("AI 公告文案", `<p>抱歉，${esc(err.message)}</p>`); }
+function aiAnnounce(session) {
+  const checks = state.sessions.map((s) => {
+    const { confirmed } = roster(s);
+    return `<label style="display:flex;gap:8px;align-items:center;padding:8px 4px;border-bottom:1px dashed #f3d7e0;cursor:pointer">
+      <input type="checkbox" class="ai-session-check" value="${s.id}" ${s.date === session.date ? "checked" : ""}>
+      <span>${fmtDate(s.date)} ${s.startTime}–${s.endTime} ${netLabel(s.netType)}（正式 ${confirmed.length}/${s.capacity}）</span>
+    </label>`;
+  }).join("");
+  openModal("AI 公告文案", `
+    <p class="muted">勾選要寫進公告的場次（預設當天全部）：</p>
+    <div style="max-height:40vh;overflow:auto;margin-bottom:12px">${checks}</div>
+    <div class="form-actions"><button class="btn btn-primary" id="aiAnnounceGo">生成公告</button></div>`);
+  $("#aiAnnounceGo").addEventListener("click", async () => {
+    const ids = [...document.querySelectorAll(".ai-session-check:checked")].map((c) => c.value);
+    if (!ids.length) { toast("請至少勾選一場"); return; }
+    const chosen = state.sessions.filter((s) => ids.includes(s.id));
+    openModal("AI 公告文案", `<p class="muted">生成中…</p>`);
+    try {
+      const detail = chosen.map((s) => {
+        const { confirmed, waitlist } = roster(s);
+        return `${fmtDate(s.date)} ${s.startTime}–${s.endTime} ${netLabel(s.netType)} 地點:${s.location} 費用:女${s.feeFemale}/男${s.feeMale} ` +
+          `正式${confirmed.length}/${s.capacity} 缺額${Math.max(0, s.capacity - confirmed.length)} 候補${waitlist.length} ` +
+          `賽制:${s.formatDesc || "現場分組"} 狀態:${s.status === "open" ? "開放報名" : s.status === "draft" ? "尚未開放" : "已關閉"}`;
+      }).join("\n");
+      const text = await callAi("announce", { context:
+        `共 ${chosen.length} 場:\n${detail}\n報名連結:${location.origin}${location.pathname}\n` +
+        `請把這些場次寫在同一則公告裡,每場分段列出日期時間、網別、缺額和費用。` });
+      openModal("AI 公告文案", `
+        <textarea id="aiAnnounceText" rows="14" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
+        <div class="form-actions"><button class="btn btn-primary" id="aiAnnounceCopy">複製公告</button></div>`);
+      $("#aiAnnounceCopy").addEventListener("click", async () => {
+        await navigator.clipboard.writeText($("#aiAnnounceText").value);
+        toast("公告已複製，貼到 LINE 群吧");
+      });
+    } catch (err) { openModal("AI 公告文案", `<p>抱歉，${esc(err.message)}</p>`); }
+  });
 }
 async function aiAnalyze() {
   openModal("AI 名單分析", `<p class="muted">分析中…</p>`);
