@@ -524,37 +524,43 @@ function exportSigninSheet(session) {
   const weekday = "日一二三四五六"[new Date(y, m - 1, d).getDay()];
   const place = session.location.includes("羅東高中")
     ? `${session.location}(宜蘭縣羅東鎮公正路324號)` : session.location;
-  const rows = Array.from({ length: totalRows }, (_, i) => {
+  const rowHtml = (i) => {
     const s = list[i];
-    const name = s ? (s.gender === "female" ? `<b>${esc(s.name)}</b>` : esc(s.name)) : "";
-    const note = s && i >= confirmed.length ? "候補" : "";
-    return `<tr><td class="no">${i + 1}</td><td class="name">${name}</td><td class="sign"></td><td class="note">${note}</td></tr>`;
-  }).join("");
+    let name = "";
+    if (s) {
+      name = s.gender === "female" ? `<b>${esc(s.name)}</b>` : esc(s.name);
+      if (i >= confirmed.length) name += "（候補）";
+    }
+    return `<tr><td class="no">${i + 1}</td><td class="name">${name}</td><td class="sign"></td><td class="note"></td></tr>`;
+  };
+  const tableHtml = (from, to) => `<table>
+<tr><th class="no"></th><th class="name">姓　　名</th><th class="sign">簽　　名</th><th class="note">備　註</th></tr>
+${Array.from({ length: to - from }, (_, k) => rowHtml(from + k)).join("")}
+</table>`;
   const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
 <head><meta charset="utf-8"><title>簽到表</title>
 <style>
-  @page { size: A4; margin: 1.8cm; }
+  @page { size: A4; margin: 1.27cm 1.27cm 0.5cm 1.27cm; }
   body { font-family: "標楷體", "DFKai-SB", serif; font-size: 14pt; }
-  h1 { text-align: center; font-size: 18pt; margin: 0 0 4pt; }
-  h2 { text-align: center; font-size: 16pt; margin: 0 0 14pt; font-weight: normal; }
-  p { margin: 2pt 0; }
-  table { border-collapse: collapse; width: 100%; margin-top: 8pt; }
-  td, th { border: 1pt solid #000; padding: 4pt 8pt; height: 20pt; }
-  th { font-weight: normal; }
-  .no { width: 8%; text-align: center; }
-  .name { width: 32%; }
-  .sign { width: 35%; }
-  .note { width: 25%; }
+  h1 { text-align: center; font-size: 26pt; margin: 0; font-weight: normal; }
+  h2 { text-align: center; font-size: 26pt; margin: 0 0 10pt; font-weight: normal; }
+  p { margin: 2pt 0; font-size: 14pt; }
+  table { border-collapse: collapse; width: 100%; margin-top: 6pt; }
+  td, th { border: 1pt solid #000; padding: 3pt 6pt; height: 20pt; font-size: 14pt; }
+  th { font-weight: normal; text-align: center; }
+  .no { width: 5%; text-align: center; }
+  .name { width: 21%; }
+  .sign { width: 25%; }
+  .note { width: 49%; }
+  .page-break { page-break-before: always; }
 </style></head><body>
 <h1>羅東鎮體育會排球委員會</h1>
 <h2>${y}基層排球推廣計畫</h2>
-<p>1. 日　　期：${y}年 ${m}月 ${d}日（星期${weekday}）${session.netType === "female" ? "A" : "B"}　${session.startTime}–${session.endTime} ${netLabel(session.netType)}</p>
-<p>2. 地　　點：${esc(place)}</p>
-<p>3. 簽到表：</p>
-<table>
-<tr><th></th><th>姓　　名</th><th>簽　　名</th><th>備　註</th></tr>
-${rows}
-</table>
+<p>日　　期：${y}年　${m}月 ${d}日（星期${weekday}）${session.netType === "female" ? "A" : "B"}</p>
+<p>地　　點：${esc(place)}</p>
+<p>簽到表：</p>
+${tableHtml(0, Math.min(14, totalRows))}
+${totalRows > 14 ? `<div class="page-break"></div>${tableHtml(14, totalRows)}` : ""}
 </body></html>`;
   const blob = new Blob(["\ufeff" + html], { type: "application/msword" });
   const a = document.createElement("a");
