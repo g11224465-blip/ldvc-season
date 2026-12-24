@@ -232,3 +232,25 @@ function dailyReminder() {
     });
   });
 }
+
+// 每週三 18:00 自動開放本週六場次並通知訂閱者（觸發條件：週計時器、星期三、下午6-7點）
+function autoOpenWednesday() {
+  var now = new Date();
+  var sat = new Date(now.getTime() + 3 * 24 * 3600 * 1000);
+  var satStr = Utilities.formatDate(sat, 'Asia/Taipei', 'yyyy-MM-dd');
+  var sessions = fsFetch_('sessions?pageSize=100');
+  (sessions.documents || []).forEach(function (sess) {
+    if (field_(sess, 'date') !== satStr || field_(sess, 'status') !== 'draft') return;
+    var sid = sess.name.split('/').pop();
+    var url = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID +
+      '/databases/(default)/documents/sessions/' + sid +
+      '?updateMask.fieldPaths=status&updateMask.fieldPaths=updatedAt';
+    UrlFetchApp.fetch(url, { method: 'patch', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
+        'Content-Type': 'application/json' },
+      payload: JSON.stringify({ fields: {
+        status: { stringValue: 'open' },
+        updatedAt: { timestampValue: new Date().toISOString() } } }) });
+    handleOpenNotify_({ sessionId: sid });
+  });
+}
