@@ -56,3 +56,18 @@
 ## 費用
 
 Firebase Spark 免費方案：Firestore 每日讀寫額度對臨打報名綽綽有餘，Authentication 免費。不綁卡就不會被收費，超額只會暫時被擋。
+
+## 新報名 email 提醒（Apps Script，選用）
+
+有人報名成功時，自動寄一封提醒信到管理員 Gmail。免費，不用升級 Firebase。
+
+1. 到 https://script.google.com 用管理員 Gmail 登入，點「新增專案」。
+2. 把編輯器裡的內容刪掉，貼上 repo 裡 `apps-script/Code.gs` 的整份內容，按儲存。
+3. 右上角「部署」>「新增部署作業」，類型選「網頁應用程式」：
+   - 執行身分：**我**（你的帳號）
+   - 誰可以存取：**任何人**
+4. 按「部署」，依提示授權（會要求寄信與外部連線權限，這是寄提醒信和查證報名用的）。
+5. 複製部署產生的網頁應用程式網址（`https://script.google.com/macros/s/.../exec`），把網址給 Fairy 填進 `firebase-config.js` 的 `NOTIFY_ENDPOINT`，或自己填好 push。
+6. 測試：自己報名一筆，管理員信箱應收到「【排球臨打】新報名」信件（同一筆只寄一次；測試報名記得取消或移除）。
+
+安全設計：Apps Script 寄信前會先向 Firestore 查證該筆報名真的存在、同一筆只寄一次、每日上限 50 封，收件人固定為管理員信箱，所以網址公開也無法拿來亂寄信。

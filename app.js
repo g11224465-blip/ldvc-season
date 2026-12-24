@@ -387,6 +387,23 @@ function showRoster(session) {
     b.addEventListener("click", () => handleAction(b.dataset.act, b.dataset.id, session)));
 }
 
+
+/* ---------- 新報名 email 提醒（Apps Script） ---------- */
+function notifyAdminByEmail(session, data, seq) {
+  const endpoint = window.NOTIFY_ENDPOINT;
+  if (!endpoint || DEMO) return;
+  const payload = {
+    signupId: `${session.id}_${state.user.uid}`,
+    name: data.name,
+    contact: data.contact,
+    sessionText: `${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)}`,
+    statusText: seq <= session.capacity ? `正式名單（第 ${seq} 位）` : `候補（第 ${seq - session.capacity} 位）`,
+  };
+  // fire-and-forget：提醒失敗不影響報名結果
+  fetch(endpoint, { method: "POST", mode: "no-cors",
+    headers: { "Content-Type": "text/plain" }, body: JSON.stringify(payload) }).catch(() => {});
+}
+
 function signupForm(session, existing = null, manual = false) {
   const priv = existing ? privateOf(existing.id) : null;
   const { confirmed } = roster(session);
@@ -421,6 +438,7 @@ function signupForm(session, existing = null, manual = false) {
       if (existing) { await opUpdateSignup(existing, data); toast("已更新報名資料"); }
       else {
         const seq = await opSignup(session, data, manual ? "manual-" + Math.random().toString(36).slice(2, 10) : null);
+        if (!manual) notifyAdminByEmail(session, data, seq);
         toast(seq <= session.capacity ? "報名成功，正式名單見！" : "已排入候補，有人取消會自動遞補");
       }
       closeModal(); render();

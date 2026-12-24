@@ -15,3 +15,6 @@ window.FIREBASE_CONFIG = {
 window.ADMIN_EMAILS = [
   "g11224465@gmail.com"
 ];
+
+// 新報名 email 提醒的 Apps Script 網址（部署後填入，見 SETUP.md）。留空表示不寄提醒信。
+window.NOTIFY_ENDPOINT = "";
