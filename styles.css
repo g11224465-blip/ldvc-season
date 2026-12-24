@@ -1,7 +1,7 @@
 :root{
   --teal:#0f766e; --teal-dark:#115e59; --orange:#f97316; --ink:#1f2937;
   --muted:#6b7280; --bg:#f6f7f4; --card:#fff; --line:#e5e7eb;
-  --female:#db2777; --male:#2563eb; --mixed:#7c3aed; --ok:#15803d; --warn:#b45309;
+  --female:#db2777; --male:#2563eb; --ok:#15803d; --warn:#b45309;
 }
 *{box-sizing:border-box}
 body{margin:0;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
@@ -32,7 +32,7 @@ main{padding:20px 0 48px}
 .session-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px}
 .session-date{font-size:18px;font-weight:800}
 .badge{font-size:12px;font-weight:700;border-radius:999px;padding:3px 10px;color:#fff}
-.badge-female{background:var(--female)} .badge-male{background:var(--male)} .badge-mixed{background:var(--mixed)}
+.badge-female{background:var(--female)} .badge-male{background:var(--male)}
 .badge-open{background:var(--ok)} .badge-closed{background:#9ca3af} .badge-full{background:var(--warn)}
 .session-meta{font-size:14px;line-height:1.75;color:#374151}
 .progress{height:8px;background:#eef2f2;border-radius:999px;overflow:hidden;margin:10px 0 6px}
@@ -75,3 +75,19 @@ form textarea{resize:vertical;min-height:64px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:11px 18px;border-radius:999px;font-size:14px;z-index:60;max-width:90vw;text-align:center}
 
 [hidden]{display:none!important}
+
+a.btn{text-decoration:none;display:inline-block}
+.admin-banner{background:#f0fdfa;border-color:#99f6e4;color:#115e59}
+.calendar-card{margin-bottom:16px}
+.cal-title{margin:0 0 10px;font-size:18px}
+.cal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.cal-dow{text-align:center;font-size:12px;color:var(--muted);padding:2px 0}
+.cal-cell{min-height:52px;border:1px solid var(--line);border-radius:8px;padding:3px;font-size:12px}
+.cal-cell.empty-cell{border:none}
+.cal-cell.today{border-color:var(--orange);background:#fff7ed}
+.cal-cell[data-cal-date]{cursor:pointer}
+.cal-day{font-weight:700}
+.cal-event{display:block;border-radius:5px;padding:1px 4px;margin-top:2px;color:#fff;font-size:11px;line-height:1.35}
+.cal-event.female{background:var(--female)} .cal-event.male{background:var(--male)}
+.session-card.flash{outline:3px solid var(--orange);outline-offset:2px}

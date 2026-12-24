@@ -3,7 +3,8 @@
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
-const NET_LABEL = { female: "女網", male: "男網", mixed: "混排" };
+const NET_LABEL = { female: "女網", male: "男網" };
+const netLabel = (t) => NET_LABEL[t] || t;
 
 const cfg = window.FIREBASE_CONFIG || {};
 const DEMO = !cfg.apiKey || cfg.apiKey.includes("REPLACE");
@@ -15,6 +16,8 @@ const state = {
   privateSignups: [],    // {id,sessionId,uid,contact,note,paid,attended}（只有本人或管理者拿得到）
   user: null,            // {uid,email,isAdmin}
   demoAdmin: false,
+  calMonth: null,        // 行事曆顯示月份（Date，當月 1 日）
+  knownSignupIds: null,  // 已知的報名 id，用來偵測新報名
 };
 
 function toast(msg) {
@@ -56,7 +59,7 @@ function announcement(session) {
   const { confirmed, waitlist } = roster(session);
   const remaining = Math.max(session.capacity - confirmed.length, 0);
   const lines = [
-    `【徵】${fmtDate(session.date)} ${fmtTime(session.startTime)}-${fmtTime(session.endTime)}${NET_LABEL[session.netType]}臨打`,
+    `【徵】${fmtDate(session.date)} ${fmtTime(session.startTime)}-${fmtTime(session.endTime)}${netLabel(session.netType)}臨打`,
     `●地點：${session.location}`,
     remaining > 0 ? `●缺額：${remaining} 名` : `●目前額滿，可排候補（候補 ${waitlist.length} 名）`,
   ];
@@ -280,6 +283,8 @@ function render() {
   const visible = list.filter((s) => !isPast(s) || isAdmin());
   $("#emptyState").hidden = visible.length > 0;
   $("#sessionList").innerHTML = visible.map(sessionCard).join("");
+  renderCalendar();
+  checkNewSignups();
 }
 
 function sessionCard(session) {
@@ -295,10 +300,10 @@ function sessionCard(session) {
     : remaining === 0 ? `<span class="badge badge-full">額滿候補中</span>`
     : `<span class="badge badge-open">報名中</span>`;
   return `
-  <article class="card session-card ${isPast(session) ? "past" : ""}">
+  <article class="card session-card ${isPast(session) ? "past" : ""}" id="session-${session.id}">
     <div class="session-head">
       <span class="session-date">${fmtDate(session.date)} ${session.startTime}–${session.endTime}</span>
-      <span class="badge badge-${session.netType}">${NET_LABEL[session.netType]}</span>
+      <span class="badge badge-${session.netType}">${netLabel(session.netType)}</span>
       ${statusBadge}
       ${mine ? `<span class="tag">你已報名</span>` : ""}
     </div>
@@ -316,6 +321,8 @@ function sessionCard(session) {
       ${open && !mine ? `<button class="btn btn-primary" data-act="signup" data-id="${session.id}">我要報名</button>` : ""}
       <button class="btn" data-act="roster" data-id="${session.id}">查看名單</button>
       <button class="btn" data-act="announce" data-id="${session.id}">複製 LINE 公告</button>
+      <a class="btn" href="${googleCalUrl(session)}" target="_blank" rel="noopener">加入 Google 行事曆</a>
+      <button class="btn" data-act="ics" data-id="${session.id}">下載 ICS</button>
       ${isAdmin() ? `
         <button class="btn" data-act="manual" data-id="${session.id}">手動加人</button>
         <button class="btn" data-act="edit-session" data-id="${session.id}">編輯場次</button>
@@ -356,7 +363,7 @@ function rosterHTML(session) {
     </li>`;
   };
   return `<div class="roster">
-    <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${NET_LABEL[session.netType]}</p>
+    <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${netLabel(session.netType)}</p>
     <h4>正式名單（${confirmed.length}／${session.capacity}）</h4>
     ${confirmed.length ? `<ol>${confirmed.map(row).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
     <h4>候補名單（${waitlist.length}）</h4>
@@ -379,7 +386,7 @@ function signupForm(session, existing = null, manual = false) {
   const { confirmed } = roster(session);
   const full = !existing && confirmed.length >= session.capacity;
   openModal(existing ? "編輯報名" : manual ? "手動加人" : "我要報名", `
-  <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${NET_LABEL[session.netType]}・費用 ${feeText(session)}
+  <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${netLabel(session.netType)}・費用 ${feeText(session)}
   ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
   <form id="signupForm">
     <div class="field"><label>姓名（公開名單顯示）</label>
@@ -476,7 +483,7 @@ function exportCSV(session) {
   const csv = "﻿" + rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  a.download = `臨打名單-${session.date}-${NET_LABEL[session.netType]}.csv`;
+  a.download = `臨打名單-${session.date}-${netLabel(session.netType)}.csv`;
   a.click(); URL.revokeObjectURL(a.href);
 }
 
@@ -488,6 +495,7 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "roster") showRoster(session);
     else if (act === "edit-session") sessionForm(session);
     else if (act === "export") exportCSV(session);
+    else if (act === "ics") downloadICS(session);
     else if (act === "announce") {
       const text = announcement(session);
       openModal("LINE 公告文", `<div class="announce-box">${esc(text)}</div>
@@ -500,7 +508,7 @@ async function handleAction(act, id, sessionCtx = null) {
       });
     }
     else if (act === "delete-session") {
-      if (confirm(`確定刪除 ${fmtDate(session.date)} ${NET_LABEL[session.netType]} 這場與全部名單？此動作無法復原。`)) {
+      if (confirm(`確定刪除 ${fmtDate(session.date)} ${netLabel(session.netType)} 這場與全部名單？此動作無法復原。`)) {
         await opDeleteSession(session); toast("場次已刪除"); render();
       }
     }
@@ -542,6 +550,129 @@ $("#adminBtn").addEventListener("click", async () => {
     }
   } catch (e) { toast("登入失敗：" + e.message); }
 });
+
+
+/* ---------- 行事曆 ---------- */
+function calDateTime(dateStr, timeStr) {
+  return dateStr.replace(/-/g, "") + "T" + timeStr.replace(":", "") + "00";
+}
+function googleCalUrl(session) {
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: `排球臨打（${netLabel(session.netType)}）`,
+    dates: `${calDateTime(session.date, session.startTime)}/${calDateTime(session.date, session.endTime)}`,
+    ctz: "Asia/Taipei",
+    location: session.location,
+    details: `費用：${feeText(session)}${session.formatDesc ? "\n賽制：" + session.formatDesc : ""}\n報名頁：${location.href.split("#")[0]}`,
+  });
+  return "https://calendar.google.com/calendar/render?" + params.toString();
+}
+function downloadICS(session) {
+  const escIcs = (s) => String(s).replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+  const ics = [
+    "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ldvc-season//volleyball-signup//ZH",
+    "BEGIN:VEVENT",
+    `UID:${session.id}@ldvc-season`,
+    `DTSTART;TZID=Asia/Taipei:${calDateTime(session.date, session.startTime)}`,
+    `DTEND;TZID=Asia/Taipei:${calDateTime(session.date, session.endTime)}`,
+    `SUMMARY:${escIcs(`排球臨打（${netLabel(session.netType)}）`)}`,
+    `LOCATION:${escIcs(session.location)}`,
+    `DESCRIPTION:${escIcs(`費用：${feeText(session)}${session.formatDesc ? "；賽制：" + session.formatDesc : ""}`)}`,
+    "END:VEVENT", "END:VCALENDAR",
+  ].join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+  a.download = `排球臨打-${session.date}-${netLabel(session.netType)}.ics`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+function renderCalendar() {
+  const box = $("#calendarBox");
+  if (!box) return;
+  if (!state.calMonth) {
+    const now = new Date();
+    state.calMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  }
+  const y = state.calMonth.getFullYear(), m = state.calMonth.getMonth();
+  const firstDow = new Date(y, m, 1).getDay();
+  const days = new Date(y, m + 1, 0).getDate();
+  const todayStr = (() => { const d = new Date(); const p2 = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; })();
+  const byDate = {};
+  state.sessions.forEach((s) => { (byDate[s.date] = byDate[s.date] || []).push(s); });
+  let cells = WEEK.map((w) => `<div class="cal-dow">${w}</div>`).join("");
+  for (let i = 0; i < firstDow; i++) cells += `<div class="cal-cell empty-cell"></div>`;
+  for (let d = 1; d <= days; d++) {
+    const p2 = (n) => String(n).padStart(2, "0");
+    const dateStr = `${y}-${p2(m + 1)}-${p2(d)}`;
+    const list = (byDate[dateStr] || []).sort((a, b) => a.startTime.localeCompare(b.startTime));
+    cells += `<div class="cal-cell ${dateStr === todayStr ? "today" : ""}" ${list.length ? `data-cal-date="${dateStr}"` : ""}>
+      <span class="cal-day">${d}</span>
+      ${list.map((s) => `<span class="cal-event ${s.netType}">${s.startTime} ${netLabel(s.netType)}</span>`).join("")}
+    </div>`;
+  }
+  box.innerHTML = `
+    <div class="cal-head">
+      <button class="btn btn-small" data-cal-nav="-1" type="button">‹ 上月</button>
+      <strong>${y} 年 ${m + 1} 月</strong>
+      <button class="btn btn-small" data-cal-nav="1" type="button">下月 ›</button>
+    </div>
+    <div class="cal-grid">${cells}</div>`;
+  box.querySelectorAll("[data-cal-nav]").forEach((b) => b.addEventListener("click", () => {
+    state.calMonth = new Date(y, m + Number(b.dataset.calNav), 1);
+    renderCalendar();
+  }));
+  box.querySelectorAll("[data-cal-date]").forEach((c) => c.addEventListener("click", () => {
+    const s = (byDate[c.dataset.calDate] || [])[0];
+    const el = s && document.getElementById("session-" + s.id);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); }
+  }));
+}
+
+/* ---------- 管理員新報名提醒（頁面開啟時） ---------- */
+const SEEN_KEY = "ldvc-seen-signups";
+function seenIds() {
+  try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || "[]")); }
+  catch (e) { return new Set(); }
+}
+function checkNewSignups() {
+  const banner = $("#adminBanner");
+  if (!banner) return;
+  const ids = state.publicSignups.map((s) => s.id);
+  // 頁面開啟期間新進來的報名：即時提示＋桌面通知
+  if (state.knownSignupIds && isAdmin()) {
+    const fresh = state.publicSignups.filter((s) => !state.knownSignupIds.has(s.id));
+    fresh.forEach((s) => {
+      const session = state.sessions.find((x) => x.id === s.sessionId);
+      const msg = `新報名：${s.name}（${session ? fmtDate(session.date) + " " + netLabel(session.netType) : ""}）`;
+      toast(msg);
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { new Notification("排球臨打新報名", { body: msg }); } catch (e) { /* ignore */ }
+      }
+    });
+  }
+  state.knownSignupIds = new Set(ids);
+  if (!isAdmin()) { banner.hidden = true; return; }
+  const seen = seenIds();
+  const unseen = state.publicSignups.filter((s) => !seen.has(s.id));
+  if (!unseen.length) { banner.hidden = true; return; }
+  const names = unseen.slice(-5).map((s) => s.name).join("、");
+  banner.hidden = false;
+  banner.innerHTML = `<strong>有 ${unseen.length} 筆新報名</strong>：${esc(names)}${unseen.length > 5 ? " 等" : ""}
+    ${"Notification" in window && Notification.permission === "default"
+      ? `<button class="btn btn-small" id="notifyBtn" type="button">開啟桌面通知</button>` : ""}
+    <button class="btn btn-small" id="markSeenBtn" type="button">標記已看</button>`;
+  const mark = $("#markSeenBtn");
+  if (mark) mark.addEventListener("click", () => {
+    localStorage.setItem(SEEN_KEY, JSON.stringify(ids));
+    banner.hidden = true;
+  });
+  const nb = $("#notifyBtn");
+  if (nb) nb.addEventListener("click", async () => {
+    await Notification.requestPermission();
+    checkNewSignups();
+  });
+}
 
 /* ---------- 啟動 ---------- */
 (async function init() {

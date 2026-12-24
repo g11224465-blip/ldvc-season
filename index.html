@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>排球臨打報名</title>
 <meta name="description" content="排球臨打場次報名、候補與名單查詢">
-<link rel="stylesheet" href="styles.css?v=2">
+<link rel="stylesheet" href="styles.css?v=3">
 </head>
 <body>
 <header class="topbar">
@@ -27,6 +27,14 @@
   <section id="demoBanner" class="banner" hidden>
     <strong>示範模式</strong>：尚未填入 Firebase 設定，目前名單只存在這台裝置的瀏覽器，球友看不到。完成 SETUP.md 的設定後即為正式版。
     <button id="resetDemoBtn" class="btn btn-small" type="button">重置示範資料</button>
+  </section>
+
+  <section id="adminBanner" class="banner admin-banner" hidden></section>
+
+  <section class="card calendar-card">
+    <h2 class="cal-title">場次行事曆</h2>
+    <div id="calendarBox"></div>
+    <p class="muted">點有場次的日期可跳到該場次；每場卡片可加入 Google 行事曆或下載 ICS 匯入手機行事曆。</p>
   </section>
 
   <section class="toolbar">
@@ -64,6 +72,6 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js"></script>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=3"></script>
 </body>
 </html>
