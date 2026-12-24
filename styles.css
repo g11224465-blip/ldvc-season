@@ -1,7 +1,7 @@
 :root{
-  --teal:#0f766e; --teal-dark:#115e59; --orange:#f97316; --ink:#1f2937;
+  --teal:#2563eb; --teal-dark:#1e40af; --orange:#2563eb; --ink:#1f2937;
   --muted:#6b7280; --bg:#f6f7f4; --card:#fff; --line:#e5e7eb;
-  --female:#db2777; --male:#2563eb; --ok:#15803d; --warn:#b45309;
+  --female:#ca8a04; --male:#2563eb; --ok:#15803d; --warn:#b45309;
 }
 *{box-sizing:border-box}
 body{margin:0;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
@@ -93,48 +93,48 @@ a.btn{text-decoration:none;display:inline-block}
 .session-card.flash{outline:3px solid var(--orange);outline-offset:2px}
 
 /* ---------- 可愛清爽風格 ---------- */
-body{background:#fff9f2 radial-gradient(#ffe3ec 1.6px, transparent 1.7px);background-size:auto,22px 22px}
-.topbar{background:linear-gradient(120deg,#f9a8c9,#7dd3c8);border-radius:0 0 26px 26px;box-shadow:0 6px 18px rgba(249,168,201,.35)}
-.brand h1{color:#5b3a4a;text-shadow:0 1px 0 rgba(255,255,255,.6)}
-.brand p{color:#6d4c5e;opacity:1}
+body{background:#fffbeb radial-gradient(#fde68a 1.6px, transparent 1.7px);background-size:auto,22px 22px}
+.topbar{background:linear-gradient(120deg,#facc15,#60a5fa);border-radius:0 0 26px 26px;box-shadow:0 6px 18px rgba(37,99,235,.30)}
+.brand h1{color:#1e3a5f;text-shadow:0 1px 0 rgba(255,255,255,.6)}
+.brand p{color:#33506e;opacity:1}
 .ball{filter:drop-shadow(0 3px 4px rgba(0,0,0,.15));animation:bob 2.6s ease-in-out infinite}
 @keyframes bob{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-4px) rotate(4deg)}}
 @media(prefers-reduced-motion:reduce){.ball{animation:none}}
-.card{border:none;border-radius:22px;box-shadow:0 4px 16px rgba(180,120,140,.13)}
-.btn{border-radius:999px;border-color:#f3d7e0;box-shadow:0 2px 6px rgba(180,120,140,.12);transition:transform .12s}
-.btn:hover{transform:translateY(-1px);border-color:#f0b8cc}
-.btn-primary{background:linear-gradient(120deg,#fb7185,#f97316);border-color:transparent;box-shadow:0 4px 12px rgba(249,115,22,.35)}
-.btn-primary:hover{background:linear-gradient(120deg,#f43f5e,#ea580c);border-color:transparent}
-.btn-teal{background:linear-gradient(120deg,#2dd4bf,#0f766e);border-color:transparent}
-.btn-ghost{background:rgba(255,255,255,.55);border-color:rgba(255,255,255,.8);color:#5b3a4a;font-weight:700}
-.badge-female{background:#ffe4ec;color:#be185d}
+.card{border:none;border-radius:22px;box-shadow:0 4px 16px rgba(37,99,235,.13)}
+.btn{border-radius:999px;border-color:#bfdbfe;box-shadow:0 2px 6px rgba(37,99,235,.12);transition:transform .12s}
+.btn:hover{transform:translateY(-1px);border-color:#facc15}
+.btn-primary{background:linear-gradient(120deg,#2563eb,#1d4ed8);border-color:transparent;box-shadow:0 4px 12px rgba(37,99,235,.35)}
+.btn-primary:hover{background:linear-gradient(120deg,#1d4ed8,#1e40af);border-color:transparent}
+.btn-teal{background:linear-gradient(120deg,#facc15,#f59e0b);border-color:transparent;color:#1e3a5f}
+.btn-ghost{background:rgba(255,255,255,.55);border-color:rgba(255,255,255,.8);color:#1e3a5f;font-weight:700}
+.badge-female{background:#fef9c3;color:#a16207}
 .badge-male{background:#dbeafe;color:#1d4ed8}
 .badge-open{background:#dcfce7;color:#15803d}
 .badge-full{background:#fef3c7;color:#b45309}
 .badge-closed{background:#e5e7eb;color:#6b7280}
 .badge-draft{background:#ede9fe;color:#6d28d9}
-.progress{background:#fdf2f5}
-.progress>div{background:linear-gradient(90deg,#f9a8c9,#fb923c)}
-.cal-cell{background:#fff;border-color:#fbe4ec;border-radius:12px}
-.cal-cell.today{border-color:#fb7185;background:#fff1f5}
-.cal-event.female{background:#ffe4ec;color:#be185d}
+.progress{background:#eff6ff}
+.progress>div{background:linear-gradient(90deg,#facc15,#fb923c)}
+.cal-cell{background:#fff;border-color:#dbeafe;border-radius:12px}
+.cal-cell.today{border-color:#2563eb;background:#eff6ff}
+.cal-event.female{background:#fef9c3;color:#a16207}
 .cal-event.male{background:#dbeafe;color:#1d4ed8}
 .cal-event.draft{opacity:.55;border:1px dashed currentColor;background:#fff}
 .modal{border-radius:26px 26px 0 0}
 @media(min-width:640px){.modal{border-radius:26px}}
-form input[type=text],form input[type=number],form input[type=date],form input[type=time],form input[type=datetime-local],form select,form textarea{border-radius:14px;border-color:#f3d7e0}
-form input:focus,form select:focus,form textarea:focus{outline:2px solid #f9a8c9;border-color:#f9a8c9}
-.radio-row label{border-radius:14px;border-color:#f3d7e0}
+form input[type=text],form input[type=number],form input[type=date],form input[type=time],form input[type=datetime-local],form select,form textarea{border-radius:14px;border-color:#bfdbfe}
+form input:focus,form select:focus,form textarea:focus{outline:2px solid #facc15;border-color:#facc15}
+.radio-row label{border-radius:14px;border-color:#bfdbfe}
 .banner{border-radius:18px}
-.tag.f{background:#ffe4ec}.tag.m{background:#dbeafe}
+.tag.f{background:#fef9c3}.tag.m{background:#dbeafe}
 .toolbar-actions{display:flex;gap:8px;flex-wrap:wrap}
 
-.ai-fab { position: fixed; right: 16px; bottom: 16px; z-index: 40; border: none; cursor: pointer;
-  background: linear-gradient(120deg, #ff8fab, #7fd8c9); color: #fff; font-weight: 700; font-size: 15px;
-  padding: 12px 18px; border-radius: 999px; box-shadow: 0 8px 20px rgba(255,143,171,.45); font-family: inherit; }
+.ai-fab { color:#1e3a5f; position: fixed; right: 16px; bottom: 16px; z-index: 40; border: none; cursor: pointer;
+  background: linear-gradient(120deg, #facc15, #2563eb); color: #fff; font-weight: 700; font-size: 15px;
+  padding: 12px 18px; border-radius: 999px; box-shadow: 0 8px 20px rgba(37,99,235,.40); font-family: inherit; }
 .ai-msg { padding: 10px 14px; border-radius: 18px; max-width: 85%; line-height: 1.6; white-space: pre-wrap; }
-.ai-bot { background: #fff0f4; align-self: flex-start; border-bottom-left-radius: 6px; }
-.ai-user { background: #e3f6f1; align-self: flex-end; border-bottom-right-radius: 6px; }
+.ai-bot { background: #fef9c3; align-self: flex-start; border-bottom-left-radius: 6px; }
+.ai-user { background: #dbeafe; align-self: flex-end; border-bottom-right-radius: 6px; }
 
 .top-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .top-actions a.btn { text-decoration: none; }
