@@ -60,7 +60,7 @@ service cloud.firestore {
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['sessionId','uid','name','gender','level','seq','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
-        && (isAdmin() || request.resource.data.uid == request.auth.uid)
+        && (isAdmin() || request.resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'))
         && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
         && request.resource.data.gender in ['female','male']
         && request.resource.data.level in ['初學','中階','進階']
@@ -68,22 +68,22 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && signupWindowOpen(request.resource.data, true);
       allow update: if isAdmin()
-        || (signedIn() && resource.data.uid == request.auth.uid
+        || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','level','updatedAt'])
           && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
           && request.resource.data.gender in ['female','male']);
       allow delete: if isAdmin()
-        || (signedIn() && resource.data.uid == request.auth.uid);
+        || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
 
     // 私人名單：聯絡方式/備註/繳費/到場，只有本人與管理者可讀。
     match /signups_private/{signupId} {
       allow read: if isAdmin()
-        || (signedIn() && resource.data.uid == request.auth.uid);
+        || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
       allow create: if signedIn()
         && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','email','paid','attended','noShow','payLast5','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
-        && (isAdmin() || request.resource.data.uid == request.auth.uid)
+        && (isAdmin() || request.resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'))
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
         && str(request.resource.data.note, 200)
         && str(request.resource.data.email, 120)
@@ -93,12 +93,12 @@ service cloud.firestore {
         && request.resource.data.createdAt == request.time
         && signupWindowOpen(request.resource.data, false);
       allow update: if isAdmin()
-        || (signedIn() && resource.data.uid == request.auth.uid
+        || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','payLast5','updatedAt'])
           && str(request.resource.data.contact, 60)
           && str(request.resource.data.note, 200));
       allow delete: if isAdmin()
-        || (signedIn() && resource.data.uid == request.auth.uid);
+        || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
 
     // 開放報名 email 訂閱：任何人可訂閱自己的信箱，只有管理者可讀清單。

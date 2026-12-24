@@ -168,7 +168,7 @@ function subscribeSignups() {
   if (!state.user) return;
   const q = state.user.isAdmin
     ? F.query(F.collection(db, "signups_private"), F.where("sessionId", "in", ids))
-    : F.query(F.collection(db, "signups_private"), F.where("uid", "==", state.user.uid));
+    : F.query(F.collection(db, "signups_private"), F.where("uid", "in", [state.user.uid, ...[1,2,3,4,5].map((n) => state.user.uid + "-g" + n)]));
   unsubPrivate = F.onSnapshot(q, (snap) => {
     state.privateSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
@@ -397,7 +397,7 @@ $("#modalBackdrop").addEventListener("click", (e) => { if (e.target.id === "moda
 function rosterHTML(session) {
   const { confirmed, waitlist } = roster(session);
   const row = (s, i) => {
-    const mine = state.user && s.uid === state.user.uid;
+    const mine = state.user && (s.uid === state.user.uid || s.uid.startsWith(state.user.uid + "-g"));
     const priv = privateOf(s.id);
     const adminBits = isAdmin() && priv ? `
       <div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
@@ -455,11 +455,11 @@ function showRoster(session) {
 
 
 /* ---------- 新報名 email 提醒（Apps Script） ---------- */
-function notifyAdminByEmail(session, data, seq) {
+function notifyAdminByEmail(session, data, seq, uidOverride = null) {
   const endpoint = window.NOTIFY_ENDPOINT;
   if (!endpoint || DEMO) return;
   const payload = {
-    signupId: `${session.id}_${state.user.uid}`,
+    signupId: `${session.id}_${uidOverride || state.user.uid}`,
     name: data.name,
     contact: data.contact,
     sessionText: `${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)}`,
@@ -498,6 +498,9 @@ function signupForm(session, existing = null, manual = false) {
       </div></div>
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
+    ${!existing && !manual ? `<div class="field"><label>同行朋友（幫朋友一起報名，選填）</label>
+      <div id="companions"></div>
+      <button type="button" class="btn btn-small" id="addCompanion">＋ 加一位朋友</button></div>` : ""}
     <div class="field"><label>備註（選填）</label>
       <input type="text" name="note" maxlength="200" value="${esc(priv?.note || "")}" placeholder="例：晚到 10 分鐘"></div>
     <div class="form-actions">
@@ -506,6 +509,19 @@ function signupForm(session, existing = null, manual = false) {
     </div>
   </form>`);
   $("#modalBody [data-close]").addEventListener("click", closeModal);
+  let companionCount = 0;
+  $("#addCompanion")?.addEventListener("click", () => {
+    if (companionCount >= 5) { toast("最多幫 5 位朋友報名"); return; }
+    companionCount++;
+    const n = companionCount;
+    const div = document.createElement("div");
+    div.className = "companion-row";
+    div.style.cssText = "display:flex;gap:6px;margin:6px 0;flex-wrap:wrap";
+    div.innerHTML = `<input type="text" name="compName${n}" maxlength="30" placeholder="朋友姓名" style="flex:2;min-width:100px">
+      <select name="compGender${n}"><option value="female">女</option><option value="male">男</option></select>
+      <select name="compLevel${n}">${["初學","中階","進階"].map((l) => `<option ${l === "中階" ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+    $("#companions").appendChild(div);
+  });
   $("#signupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -516,7 +532,22 @@ function signupForm(session, existing = null, manual = false) {
       else {
         const seq = await opSignup(session, data, manual ? "manual-" + Math.random().toString(36).slice(2, 10) : null);
         if (!manual) notifyAdminByEmail(session, data, seq);
-        toast(seq <= session.capacity ? "報名成功，正式名單見！" : "已排入候補，有人取消會自動遞補");
+        let compDone = 0;
+        if (!manual) {
+          for (let n = 1; n <= 5; n++) {
+            const cname = (fd.get("compName" + n) || "").trim();
+            if (!cname) continue;
+            const cdata = { name: cname, gender: fd.get("compGender" + n), level: fd.get("compLevel" + n),
+              contact: data.contact, note: `由 ${data.name} 代報` };
+            try {
+              const cseq = await opSignup(session, cdata, state.user.uid + "-g" + n);
+              notifyAdminByEmail(session, cdata, cseq, state.user.uid + "-g" + n);
+              compDone++;
+            } catch (err) { toast(`${cname} 報名失敗：${err.message}`); }
+          }
+        }
+        toast((seq <= session.capacity ? "報名成功，正式名單見！" : "已排入候補，有人取消會自動遞補") +
+          (compDone ? `（含同行 ${compDone} 人）` : ""));
       }
       closeModal(); render();
     } catch (err) { toast(err.message || "送出失敗，請再試一次"); btn.disabled = false; }
@@ -798,7 +829,7 @@ function renderMySignups() {
   const box = $("#mySignups");
   if (!box) return;
   if (!state.user) { box.hidden = true; return; }
-  const mine = state.publicSignups.filter((s) => s.uid === state.user.uid);
+  const mine = state.publicSignups.filter((s) => s.uid === state.user.uid || s.uid.startsWith(state.user.uid + "-g"));
   if (!mine.length) { box.hidden = true; return; }
   const rows = mine.map((s) => {
     const session = state.sessions.find((x) => x.id === s.sessionId);
