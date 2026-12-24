@@ -531,10 +531,10 @@ function exportSigninSheet(session) {
       name = s.gender === "female" ? `<b>${esc(s.name)}</b>` : esc(s.name);
       if (i >= confirmed.length) name += "（候補）";
     }
-    return `<tr><td class="no">${i + 1}</td><td class="name">${name}</td><td class="sign"></td><td class="note"></td></tr>`;
+    return `<tr><td class="no">${i + 1}</td><td class="name">${name}</td><td class="sign"></td>${"<td class=\"note\"></td>".repeat(5)}</tr>`;
   };
   const tableHtml = (from, to) => `<table>
-<tr><th class="no"></th><th class="name">姓　　名</th><th class="sign">簽　　名</th><th class="note">備　註</th></tr>
+<tr><th class="no"></th><th class="name">姓　　名</th><th class="sign">簽　　名</th><th class="note" colspan="5">備　註</th></tr>
 ${Array.from({ length: to - from }, (_, k) => rowHtml(from + k)).join("")}
 </table>`;
   const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
@@ -551,7 +551,7 @@ ${Array.from({ length: to - from }, (_, k) => rowHtml(from + k)).join("")}
   .no { width: 5%; text-align: center; }
   .name { width: 21%; }
   .sign { width: 25%; }
-  .note { width: 49%; }
+  .note { width: 9.8%; }
   .page-break { page-break-before: always; }
 </style></head><body>
 <h1>羅東鎮體育會排球委員會</h1>
