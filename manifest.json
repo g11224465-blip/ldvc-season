@@ -2,8 +2,8 @@
   "name": "排球臨打報名",
   "short_name": "排球臨打",
   "description": "羅東排委會臨打報名",
-  "start_url": "./",
-  "scope": "./",
+  "start_url": "/ldvc-season/",
+  "scope": "/ldvc-season/",
   "display": "standalone",
   "background_color": "#1e40af",
   "theme_color": "#facc15",
@@ -19,6 +19,13 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
-  ]
+  ],
+  "id": "/ldvc-season/"
 }
