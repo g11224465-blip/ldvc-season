@@ -336,6 +336,7 @@ function sessionCard(session) {
         <button class="btn" data-act="manual" data-id="${session.id}">手動加人</button>
         <button class="btn" data-act="edit-session" data-id="${session.id}">編輯場次</button>
         <button class="btn" data-act="export" data-id="${session.id}">匯出名單 CSV</button>
+        <button class="btn" data-act="signin-sheet" data-id="${session.id}">匯出簽到表</button>
         <button class="btn btn-danger" data-act="delete-session" data-id="${session.id}">刪除場次</button>` : ""}
     </div>
   </article>`;
@@ -529,6 +530,8 @@ async function handleAction(act, id, sessionCtx = null) {
       render();
     }
     else if (act === "export") exportCSV(session);
+    else if (act === "signin-sheet") exportSigninSheet(session);
+    else if (act === "ai-announce") aiAnnounce(session);
     else if (act === "ics") downloadICS(session);
     else if (act === "announce") {
       const text = announcement(session);
