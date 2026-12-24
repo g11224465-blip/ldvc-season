@@ -15,10 +15,7 @@ function doGet(e) {
 
 // 行事曆訂閱：把所有場次輸出成 ICS，用戶訂閱後自動同步
 function icsFeed_() {
-  var url = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID +
-    '/databases/(default)/documents/sessions?pageSize=100&key=' + FIREBASE_API_KEY;
-  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-  var docs = (JSON.parse(res.getContentText()).documents) || [];
+  var docs = (fsFetch_('sessions?pageSize=100').documents) || [];
   var lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//LDVC//Volleyball Signup//ZH',
     'X-WR-CALNAME:排球臨打場次', 'X-WR-TIMEZONE:Asia/Taipei',
     'BEGIN:VTIMEZONE', 'TZID:Asia/Taipei', 'BEGIN:STANDARD',
@@ -59,12 +56,8 @@ function doPost(e) {
     if (props.getProperty('notified:' + signupId)) return reply_('already notified');
 
     // 向 Firestore 查證報名存在（公開名單可讀）
-    var url = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID +
-      '/databases/(default)/documents/signups_public/' + encodeURIComponent(signupId) +
-      '?key=' + FIREBASE_API_KEY;
-    var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
-    if (res.getResponseCode() !== 200) return reply_('signup not found');
-    var doc = JSON.parse(res.getContentText());
+    var doc = fsFetch_('signups_public/' + encodeURIComponent(signupId));
+    if (!doc.fields) return reply_('signup not found');
     var f = doc.fields || {};
     var name = (f.name && f.name.stringValue) || String(data.name || '');
     var gender = (f.gender && f.gender.stringValue) === 'female' ? '女' : '男';
