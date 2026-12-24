@@ -468,6 +468,13 @@ function notifyAdminByEmail(session, data, seq) {
   // fire-and-forget：提醒失敗不影響報名結果
   fetch(endpoint, { method: "POST", mode: "no-cors",
     headers: { "Content-Type": "text/plain" }, body: JSON.stringify(payload) }).catch(() => {});
+  // 報名確認信（登入信箱者才寄得到）
+  const fee = data.gender === "female" ? session.feeFemale : session.feeMale;
+  fetch(endpoint, { method: "POST", mode: "no-cors",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ type: "confirm", signupId: payload.signupId,
+      sessionText: payload.sessionText, statusText: payload.statusText, fee,
+      location: session.location }) }).catch(() => {});
 }
 
 function signupForm(session, existing = null, manual = false) {

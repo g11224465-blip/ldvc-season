@@ -47,6 +47,7 @@ function doPost(e) {
     var data = JSON.parse(e.postData.contents);
     if (data.type === 'ai') return handleAi_(data);
     if (data.type === 'promoted') return handlePromoted_(data);
+    if (data.type === 'confirm') return handleConfirm_(data);
     if (data.type === 'open-notify') return handleOpenNotify_(data);
     var signupId = String(data.signupId || '');
     if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId)) return reply_('bad id');
@@ -265,4 +266,27 @@ function wednesdayAnnounce() {
   MailApp.sendEmail(ADMIN_EMAIL, '今日公告文（複製貼上即可）',
     '🏐 排球臨打公告\n' + lines.join('\n') + '\n報名：' + SITE_URL +
     '\n18:00 開放報名，名額有限！');
+}
+
+// 報名確認信：查證報名存在，寄給本人登入信箱（同一筆只寄一次）
+function handleConfirm_(data) {
+  var signupId = String(data.signupId || '');
+  if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId)) return reply_('bad id');
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('confirm:' + signupId)) return reply_('already');
+  var pub = fsFetch_('signups_public/' + encodeURIComponent(signupId));
+  if (!pub.fields) return reply_('not found');
+  var priv = fsFetch_('signups_private/' + encodeURIComponent(signupId));
+  var email = field_(priv, 'email');
+  if (!email) return reply_('no email');
+  sendMail_(email, '報名成功：' + String(data.sessionText || '排球臨打'),
+    field_(pub, 'name') + ' 你好，報名成功！\n' +
+    '場次：' + String(data.sessionText || '') + '\n' +
+    '地點：' + String(data.location || '') + '\n' +
+    '狀態：' + String(data.statusText || '') + '\n' +
+    '費用：' + String(data.fee || '') + ' 元\n' +
+    '繳費：台北富邦銀行（012）81680002204882，轉帳後請到網站回報末五碼，或現場繳費。\n' +
+    '如需取消，請用同一台裝置開啟網站取消報名。');
+  props.setProperty('confirm:' + signupId, '1');
+  return reply_('ok');
 }
