@@ -1,6 +1,6 @@
 rules_version = '2';
 // 排球臨打報名 Firestore 安全規則
-// 使用前：把下面 REPLACE_WITH_ADMIN_GMAIL 換成管理者 Gmail（與 firebase-config.js 的 ADMIN_EMAILS 一致），
+// 管理者 Gmail 已填入（與 firebase-config.js 的 ADMIN_EMAILS 一致）。
 // 再到 Firebase 主控台 > Firestore Database > 規則，整份貼上並發布。
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -8,7 +8,7 @@ service cloud.firestore {
     function isAdmin() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email in ['REPLACE_WITH_ADMIN_GMAIL'];
+        && request.auth.token.email in ['g11224465@gmail.com'];
     }
     function signedIn() { return request.auth != null; }
     function str(v, max) { return v is string && v.size() <= max; }
