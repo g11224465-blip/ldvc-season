@@ -576,6 +576,7 @@ function authErrorText(e) {
     "auth/invalid-email": "信箱格式不正確",
     "auth/operation-not-allowed": "此登入方式尚未在 Firebase 主控台啟用",
     "auth/popup-closed-by-user": "登入視窗已關閉",
+    "auth/account-exists-with-different-credential": "這個信箱已用其他方式註冊，請改用原本的登入方式",
   };
   return map[e.code] || e.message;
 }
@@ -583,6 +584,7 @@ function loginModal() {
   openModal("登入", `
   <p class="muted">登入後報名會綁定你的信箱，換手機或電腦也能查看、編輯、取消自己的報名。管理員請用管理者 Gmail 登入。</p>
   <button class="btn btn-teal" id="googleLoginBtn" type="button" style="width:100%">使用 Google 登入</button>
+  <button class="btn" id="facebookLoginBtn" type="button" style="width:100%;margin-top:8px;background:#1877f2;border-color:#1877f2;color:#fff;font-weight:700">使用 Facebook 登入</button>
   <form id="emailLoginForm" style="margin-top:16px">
     <div class="field"><label>信箱</label><input type="text" name="email" required autocomplete="email" placeholder="you@example.com"></div>
     <div class="field"><label>密碼</label><input type="password" name="password" required autocomplete="current-password" placeholder="至少 6 個字元"
@@ -599,6 +601,13 @@ function loginModal() {
   $("#googleLoginBtn").addEventListener("click", async () => {
     try {
       const cred = await A.signInWithPopup(fb.auth, new A.GoogleAuthProvider());
+      toast(ADMIN_EMAILS.includes(cred.user.email || "") ? "已進入管理模式" : "登入成功");
+      closeModal();
+    } catch (e) { toast("登入失敗：" + authErrorText(e)); }
+  });
+  $("#facebookLoginBtn").addEventListener("click", async () => {
+    try {
+      const cred = await A.signInWithPopup(fb.auth, new A.FacebookAuthProvider());
       toast(ADMIN_EMAILS.includes(cred.user.email || "") ? "已進入管理模式" : "登入成功");
       closeModal();
     } catch (e) { toast("登入失敗：" + authErrorText(e)); }
