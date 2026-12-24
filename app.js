@@ -325,7 +325,7 @@ function sessionCard(session) {
     <div class="session-actions">
       ${open && !mine ? `<button class="btn btn-primary" data-act="signup" data-id="${session.id}">我要報名</button>` : ""}
       <button class="btn" data-act="roster" data-id="${session.id}">查看名單</button>
-      <button class="btn" data-act="announce" data-id="${session.id}">複製 LINE 公告</button>
+      ${isAdmin() ? `<button class="btn" data-act="announce" data-id="${session.id}">複製 LINE 公告</button>` : ""}
       <a class="btn" href="${googleCalUrl(session)}" target="_blank" rel="noopener">加入 Google 行事曆</a>
       <button class="btn" data-act="ics" data-id="${session.id}">下載 ICS</button>
       ${isAdmin() ? `
