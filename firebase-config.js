@@ -20,4 +20,4 @@ window.ADMIN_EMAILS = [
 window.NOTIFY_ENDPOINT = "https://script.google.com/macros/s/AKfycbwsj0FScUgGXmBvO-CcwgCF2DQaiJeHmDtXLuuLDh7M5WV9bENYm03pYSDOTodTwJGW/exec";
 
 // 繳費資訊（轉帳帳號/LINE Pay），填好後球友回報繳費時會顯示
-window.PAY_INFO = "玉山銀行（808）0015976349007";
+window.PAY_INFO = "台北富邦銀行（012）81680002204882";
