@@ -810,13 +810,14 @@ function openTeams(session) {
   const { confirmed } = roster(session);
   if (!confirmed.length) { toast("尚無正式名單"); return; }
   const n0 = confirmed.length;
-  const preset = n0 <= 15 ? "15" : "18";
+  const preset = n0 <= 12 ? "12" : n0 <= 15 ? "15" : "18";
   openModal("分隊工具", `
     <p class="muted">依性別與程度均衡隨機分隊（正式 ${n0} 人）</p>
     <div style="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap">
       <label>賽制 <select id="teamPreset">
         <option value="18" ${preset === "18" ? "selected" : ""}>18人3隊循環賽</option>
         <option value="15" ${preset === "15" ? "selected" : ""}>15人制（3隊×5人）</option>
+        <option value="12" ${preset === "12" ? "selected" : ""}>12人分兩隊（2隊×6人）</option>
         <option value="custom">自訂隊數</option>
       </select></label>
       <label id="teamCountWrap" hidden>隊數 <select id="teamCount">${[2,3,4].map((n) => `<option ${n === 3 ? "selected" : ""}>${n}</option>`).join("")}</select></label>
@@ -829,8 +830,8 @@ function openTeams(session) {
   });
   const draw = () => {
     const mode = $("#teamPreset").value;
-    const n = mode === "custom" ? Number($("#teamCount").value) : 3;
-    const perTeam = mode === "15" ? 5 : mode === "18" ? 6 : Math.ceil(n0 / n);
+    const n = mode === "custom" ? Number($("#teamCount").value) : mode === "12" ? 2 : 3;
+    const perTeam = mode === "15" ? 5 : mode === "18" || mode === "12" ? 6 : Math.ceil(n0 / n);
     const score = { "進階": 3, "中階": 2, "初學": 1 };
     const pool = [...confirmed].sort(() =>
       Math.random() - 0.5).sort((a, b) =>
@@ -844,7 +845,7 @@ function openTeams(session) {
     });
     const order = [];
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) order.push(`${i + 1}隊 vs ${j + 1}隊`);
-    const modeLabel = mode === "15" ? "15人制" : mode === "18" ? "18人3隊循環賽" : `${n}隊分組`;
+    const modeLabel = mode === "15" ? "15人制" : mode === "18" ? "18人3隊循環賽" : mode === "12" ? "12人分兩隊" : `${n}隊分組`;
     const text = teams.map((t, i) =>
       `【${i + 1}隊】${t.map((s) => s.name).join("、")}`).join("\n") +
       `\n對戰順序：${order.join(" → ")}`;
