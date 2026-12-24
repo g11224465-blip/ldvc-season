@@ -516,6 +516,55 @@ function exportCSV(session) {
   a.click(); URL.revokeObjectURL(a.href);
 }
 
+function exportSigninSheet(session) {
+  const { confirmed, waitlist } = roster(session);
+  const list = [...confirmed, ...waitlist];
+  const totalRows = Math.max(30, list.length);
+  const [y, m, d] = session.date.split("-").map(Number);
+  const weekday = "日一二三四五六"[new Date(y, m - 1, d).getDay()];
+  const place = session.location.includes("羅東高中")
+    ? `${session.location}(宜蘭縣羅東鎮公正路324號)` : session.location;
+  const rows = Array.from({ length: totalRows }, (_, i) => {
+    const s = list[i];
+    const name = s ? (s.gender === "female" ? `<b>${esc(s.name)}</b>` : esc(s.name)) : "";
+    const note = s && i >= confirmed.length ? "候補" : "";
+    return `<tr><td class="no">${i + 1}</td><td class="name">${name}</td><td class="sign"></td><td class="note">${note}</td></tr>`;
+  }).join("");
+  const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
+<head><meta charset="utf-8"><title>簽到表</title>
+<style>
+  @page { size: A4; margin: 1.8cm; }
+  body { font-family: "標楷體", "DFKai-SB", serif; font-size: 14pt; }
+  h1 { text-align: center; font-size: 18pt; margin: 0 0 4pt; }
+  h2 { text-align: center; font-size: 16pt; margin: 0 0 14pt; font-weight: normal; }
+  p { margin: 2pt 0; }
+  table { border-collapse: collapse; width: 100%; margin-top: 8pt; }
+  td, th { border: 1pt solid #000; padding: 4pt 8pt; height: 20pt; }
+  th { font-weight: normal; }
+  .no { width: 8%; text-align: center; }
+  .name { width: 32%; }
+  .sign { width: 35%; }
+  .note { width: 25%; }
+</style></head><body>
+<h1>羅東鎮體育會排球委員會</h1>
+<h2>${y}基層排球推廣計畫</h2>
+<p>1. 日　　期：${y}年 ${m}月 ${d}日（星期${weekday}）${session.netType === "female" ? "A" : "B"}　${session.startTime}–${session.endTime} ${netLabel(session.netType)}</p>
+<p>2. 地　　點：${esc(place)}</p>
+<p>3. 簽到表：</p>
+<table>
+<tr><th></th><th>姓　　名</th><th>簽　　名</th><th>備　註</th></tr>
+${rows}
+</table>
+</body></html>`;
+  const blob = new Blob(["\ufeff" + html], { type: "application/msword" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `簽到表-${session.date}-${netLabel(session.netType)}.doc`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  toast("簽到表已匯出");
+}
+
 async function handleAction(act, id, sessionCtx = null) {
   const session = sessionCtx || state.sessions.find((s) => s.id === id);
   try {
