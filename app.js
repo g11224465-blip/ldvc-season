@@ -1326,3 +1326,20 @@ async function aiAnalyze() {
     catch (e) { toast("Firebase 連線失敗，請檢查 firebase-config.js：" + e.message); }
   }
 })();
+
+// PWA：安裝到桌面
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+let deferredInstall = null;
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); deferredInstall = e;
+  const btn = document.createElement("button");
+  btn.className = "btn btn-teal"; btn.textContent = "📲 安裝到桌面";
+  btn.style.cssText = "position:fixed;left:16px;bottom:16px;z-index:50;box-shadow:0 4px 16px rgba(0,0,0,.25)";
+  btn.addEventListener("click", async () => {
+    btn.remove();
+    deferredInstall.prompt();
+    await deferredInstall.userChoice;
+    deferredInstall = null;
+  });
+  document.body.appendChild(btn);
+});

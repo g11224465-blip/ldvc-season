@@ -1,0 +1,13 @@
+{
+  "name": "排球臨打報名",
+  "short_name": "排球臨打",
+  "description": "羅東排委會臨打報名",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1e40af",
+  "theme_color": "#facc15",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
