@@ -281,6 +281,7 @@ function render() {
     : state.user && state.user.email ? "登出" : "登入／管理";
   $("#newSessionBtn").hidden = !isAdmin();
   const batchBtn = $("#batchSessionBtn"); if (batchBtn) batchBtn.hidden = !isAdmin();
+  const aiBtn = $("#aiAnalyzeBtn"); if (aiBtn) aiBtn.hidden = !isAdmin();
 
   const list = [...state.sessions].sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
   const visible = list.filter((s) => !isPast(s) || isAdmin());
@@ -325,7 +326,8 @@ function sessionCard(session) {
     <div class="session-actions">
       ${open && !mine ? `<button class="btn btn-primary" data-act="signup" data-id="${session.id}">我要報名</button>` : ""}
       <button class="btn" data-act="roster" data-id="${session.id}">查看名單</button>
-      ${isAdmin() ? `<button class="btn" data-act="announce" data-id="${session.id}">複製 LINE 公告</button>` : ""}
+      ${isAdmin() ? `<button class="btn" data-act="announce" data-id="${session.id}">複製 LINE 公告</button>
+      <button class="btn" data-act="ai-announce" data-id="${session.id}">AI 公告</button>` : ""}
       <a class="btn" href="${googleCalUrl(session)}" target="_blank" rel="noopener">加入 Google 行事曆</a>
       <button class="btn" data-act="ics" data-id="${session.id}">下載 ICS</button>
       ${isAdmin() ? `
@@ -561,6 +563,8 @@ $("#sessionList").addEventListener("click", (e) => {
 });
 $("#newSessionBtn").addEventListener("click", () => sessionForm());
 $("#batchSessionBtn")?.addEventListener("click", () => batchSessionForm());
+$("#aiAnalyzeBtn")?.addEventListener("click", () => aiAnalyze());
+$("#aiChatBtn")?.addEventListener("click", () => aiChatModal());
 $("#resetDemoBtn")?.addEventListener("click", () => {
   localStorage.removeItem(DEMO_KEY);
   const data = DemoStore.load();
@@ -875,6 +879,80 @@ function checkNewSignups() {
     await Notification.requestPermission();
     checkNewSignups();
   });
+}
+
+
+/* ---------- AI 功能（Apps Script + Gemini） ---------- */
+function aiContext() {
+  return state.sessions.map((s) => {
+    const { confirmed, waitlist } = roster(s);
+    return `${fmtDate(s.date)} ${s.startTime}–${s.endTime} ${netLabel(s.netType)} 地點:${s.location} ` +
+      `費用:女${s.feeFemale}/男${s.feeMale} 正式${confirmed.length}/${s.capacity} 候補${waitlist.length} ` +
+      `狀態:${s.status === "open" ? "開放報名" : s.status === "draft" ? "尚未開放" : "已關閉"} 截止:${s.deadline || "無"}`;
+  }).join("\n") + `\n報名連結:${location.origin}${location.pathname}\n規則:不用註冊也能報名;額滿自動候補,有人取消自動遞補;登入信箱可跨裝置管理自己的報名;公開名單只顯示姓名性別。`;
+}
+async function callAi(action, extra = {}) {
+  const endpoint = window.NOTIFY_ENDPOINT;
+  if (!endpoint) throw new Error("AI 尚未設定");
+  const res = await fetch(endpoint, { method: "POST",
+    headers: { "Content-Type": "text/plain" },
+    body: JSON.stringify({ type: "ai", action, context: aiContext(), ...extra }) });
+  const data = await res.json();
+  if (data.error) throw new Error(data.error);
+  return data.text;
+}
+function aiChatModal() {
+  openModal("AI 小幫手", `
+  <div id="aiChatLog" style="max-height:50vh;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-bottom:12px">
+    <div class="ai-msg ai-bot">嗨！我是排球臨打小幫手 🏐 場次、費用、候補、取消都可以問我。</div>
+  </div>
+  <form id="aiChatForm" style="display:flex;gap:8px">
+    <input name="q" required placeholder="例如：這週六女網還有缺額嗎？" autocomplete="off"
+      style="flex:1;border:1px solid #f3d7e0;border-radius:999px;padding:10px 14px;font-size:15px;font-family:inherit">
+    <button class="btn btn-primary" type="submit">送出</button>
+  </form>`);
+  const log = $("#aiChatLog");
+  $("#aiChatForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const input = e.target.q;
+    const q = input.value.trim();
+    if (!q) return;
+    input.value = "";
+    log.insertAdjacentHTML("beforeend", `<div class="ai-msg ai-user">${esc(q)}</div>`);
+    log.insertAdjacentHTML("beforeend", `<div class="ai-msg ai-bot" id="aiTyping">思考中…</div>`);
+    log.scrollTop = log.scrollHeight;
+    try {
+      const text = await callAi("chat", { question: q });
+      $("#aiTyping").textContent = text;
+    } catch (err) { $("#aiTyping").textContent = "抱歉，" + err.message; }
+    log.scrollTop = log.scrollHeight;
+  });
+}
+async function aiAnnounce(session) {
+  openModal("AI 公告文案", `<p class="muted">生成中…</p>`);
+  try {
+    const text = await callAi("announce", { context: aiContext() +
+      `\n請只針對這一場寫公告:${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)}` });
+    openModal("AI 公告文案", `
+      <textarea id="aiAnnounceText" rows="10" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
+      <div class="form-actions"><button class="btn btn-primary" id="aiAnnounceCopy">複製公告</button></div>`);
+    $("#aiAnnounceCopy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText($("#aiAnnounceText").value);
+      toast("公告已複製，貼到 LINE 群吧");
+    });
+  } catch (err) { openModal("AI 公告文案", `<p>抱歉，${esc(err.message)}</p>`); }
+}
+async function aiAnalyze() {
+  openModal("AI 名單分析", `<p class="muted">分析中…</p>`);
+  try {
+    const detail = state.sessions.map((s) => {
+      const { confirmed, waitlist } = roster(s);
+      const f = confirmed.filter((x) => x.gender === "female").length;
+      return `${fmtDate(s.date)} ${netLabel(s.netType)} 正式${confirmed.length}(女${f}/男${confirmed.length - f}) 候補${waitlist.length}`;
+    }).join("\n");
+    const text = await callAi("analyze", { context: detail });
+    openModal("AI 名單分析", `<div style="white-space:pre-wrap;line-height:1.7">${esc(text)}</div>`);
+  } catch (err) { openModal("AI 名單分析", `<p>抱歉，${esc(err.message)}</p>`); }
 }
 
 /* ---------- 啟動 ---------- */

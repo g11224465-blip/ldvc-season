@@ -128,3 +128,10 @@ form input:focus,form select:focus,form textarea:focus{outline:2px solid #f9a8c9
 .banner{border-radius:18px}
 .tag.f{background:#ffe4ec}.tag.m{background:#dbeafe}
 .toolbar-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+.ai-fab { position: fixed; right: 16px; bottom: 16px; z-index: 40; border: none; cursor: pointer;
+  background: linear-gradient(120deg, #ff8fab, #7fd8c9); color: #fff; font-weight: 700; font-size: 15px;
+  padding: 12px 18px; border-radius: 999px; box-shadow: 0 8px 20px rgba(255,143,171,.45); font-family: inherit; }
+.ai-msg { padding: 10px 14px; border-radius: 18px; max-width: 85%; line-height: 1.6; white-space: pre-wrap; }
+.ai-bot { background: #fff0f4; align-self: flex-start; border-bottom-left-radius: 6px; }
+.ai-user { background: #e3f6f1; align-self: flex-end; border-bottom-right-radius: 6px; }

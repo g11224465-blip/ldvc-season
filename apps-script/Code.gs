@@ -15,6 +15,7 @@ function doGet() {
 function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
+    if (data.type === 'ai') return handleAi_(data);
     var signupId = String(data.signupId || '');
     if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId)) return reply_('bad id');
 
@@ -65,4 +66,54 @@ function doPost(e) {
 
 function reply_(text) {
   return ContentService.createTextOutput(text);
+}
+
+// ---------- AI 功能（Gemini 免費額度） ----------
+// 使用前：在 Apps Script「專案設定 > 指令碼屬性」新增 GEMINI_API_KEY
+// （到 https://aistudio.google.com/apikey 免費申請），然後重新部署新版本。
+
+function handleAi_(data) {
+  var key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key) return json_({ error: '尚未設定 GEMINI_API_KEY' });
+
+  var action = String(data.action || '');
+  var prompts = {
+    chat: '你是羅東排球臨打報名網站的客服小幫手，用繁體中文簡短親切地回答球友問題。' +
+      '只能回答與臨打報名、場次、費用、地點、候補、取消有關的問題，其他問題禮貌婉拒。\n' +
+      '目前場次資訊：\n' + String(data.context || '').slice(0, 3000) + '\n球友問題：' + String(data.question || '').slice(0, 500),
+    announce: '你是排球臨打活動小編，用繁體中文寫一則吸引人的 LINE 群招募公告，' +
+      '包含日期時間、地點、缺額、費用、賽制和報名連結，語氣活潑但資訊清楚，不要用 markdown。\n場次資料：\n' +
+      String(data.context || '').slice(0, 2000),
+    analyze: '你是排球臨打管理員的分析助理，用繁體中文根據以下報名資料給簡短分析與建議' +
+      '（熱門時段、男女比例、候補情況、開場建議），條列式，不要用 markdown 表格。\n資料：\n' +
+      String(data.context || '').slice(0, 6000),
+  };
+  if (!prompts[action]) return json_({ error: 'unknown action' });
+
+  // 每日上限保護免費額度
+  var props = PropertiesService.getScriptProperties();
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  var countKey = 'ai-count:' + today;
+  var count = Number(props.getProperty(countKey) || 0);
+  if (count >= 200) return json_({ error: '今日 AI 使用次數已達上限' });
+
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + key;
+  var res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify({ contents: [{ parts: [{ text: prompts[action] }] }] }),
+    muteHttpExceptions: true,
+  });
+  if (res.getResponseCode() !== 200) return json_({ error: 'AI 服務暫時無法使用' });
+  var body = JSON.parse(res.getContentText());
+  var text = (((body.candidates || [])[0] || {}).content || {}).parts;
+  text = text && text[0] ? text[0].text : '';
+  if (!text) return json_({ error: 'AI 沒有回覆' });
+  props.setProperty(countKey, String(count + 1));
+  return json_({ text: text });
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
 }
