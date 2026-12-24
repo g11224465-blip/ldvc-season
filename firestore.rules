@@ -58,17 +58,18 @@ service cloud.firestore {
     match /signups_public/{signupId} {
       allow read: if true;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['sessionId','uid','name','gender','seq','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['sessionId','uid','name','gender','level','seq','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
         && request.resource.data.gender in ['female','male']
+        && request.resource.data.level in ['初學','中階','進階']
         && request.resource.data.seq is int && request.resource.data.seq >= 1
         && request.resource.data.createdAt == request.time
         && signupWindowOpen(request.resource.data, true);
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','level','updatedAt'])
           && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
           && request.resource.data.gender in ['female','male']);
       allow delete: if isAdmin()
@@ -80,7 +81,7 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','email','paid','attended','noShow','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','email','paid','attended','noShow','payLast5','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
@@ -93,7 +94,7 @@ service cloud.firestore {
         && signupWindowOpen(request.resource.data, false);
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','payLast5','updatedAt'])
           && str(request.resource.data.contact, 60)
           && str(request.resource.data.note, 200));
       allow delete: if isAdmin()

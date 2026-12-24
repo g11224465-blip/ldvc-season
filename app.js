@@ -176,14 +176,14 @@ function subscribeSignups() {
 }
 
 /* ---------- 寫入操作（示範／正式共用介面） ---------- */
-async function opSignup(session, { name, gender, contact, note }, manualUid = null) {
+async function opSignup(session, { name, gender, level, contact, note }, manualUid = null) {
   const uid = manualUid || state.user.uid;
   const id = `${session.id}_${uid}`;
   if (DEMO) {
     if (state.publicSignups.some((s) => s.id === id)) throw new Error("你已經報名這場了");
     const seq = session.nextSeq;
     session.nextSeq += 1;
-    state.publicSignups.push({ id, sessionId: session.id, uid, name, gender, seq });
+    state.publicSignups.push({ id, sessionId: session.id, uid, name, gender, level, seq });
     state.privateSignups.push({ id, sessionId: session.id, uid, contact, note, paid: false, attended: false });
     demoPersist(); render();
     return seq;
@@ -200,7 +200,7 @@ async function opSignup(session, { name, gender, contact, note }, manualUid = nu
     if (s.status !== "open" || s.deadlineTs.toDate() <= new Date()) throw new Error("這場已截止報名");
     if (pubSnap.exists()) throw new Error("你已經報名這場了");
     seq = s.nextSeq;
-    tx.set(pubRef, { sessionId: session.id, uid, name, gender, seq, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.set(pubRef, { sessionId: session.id, uid, name, gender, level: level || "中階", seq, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
     tx.set(privRef, { sessionId: session.id, uid, contact, note, email: (state.user && state.user.email) || "", paid: false, attended: false, noShow: false, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
     tx.update(sRef, { nextSeq: seq + 1 });
   });
@@ -232,15 +232,15 @@ async function opCancel(signup) {
   }
 }
 
-async function opUpdateSignup(signup, { name, gender, contact, note }) {
+async function opUpdateSignup(signup, { name, gender, level, contact, note }) {
   if (DEMO) {
-    Object.assign(signup, { name, gender });
+    Object.assign(signup, { name, gender, level });
     const p = privateOf(signup.id); if (p) Object.assign(p, { contact, note });
     demoPersist(); render(); return;
   }
   const { F, db } = fb;
   const batch = F.writeBatch(db);
-  batch.update(F.doc(db, "signups_public", signup.id), { name, gender, updatedAt: F.serverTimestamp() });
+  batch.update(F.doc(db, "signups_public", signup.id), { name, gender, level: level || "中階", updatedAt: F.serverTimestamp() });
   batch.update(F.doc(db, "signups_private", signup.id), { contact, note, updatedAt: F.serverTimestamp() });
   await batch.commit();
 }
@@ -302,6 +302,7 @@ function render() {
   $("#newSessionBtn").hidden = !isAdmin();
   const batchBtn = $("#batchSessionBtn"); if (batchBtn) batchBtn.hidden = !isAdmin();
   const aiBtn = $("#aiAnalyzeBtn"); if (aiBtn) aiBtn.hidden = !isAdmin();
+  const statsBtn = $("#statsBtn"); if (statsBtn) statsBtn.hidden = !isAdmin();
 
   const list = [...state.sessions].sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
   const visible = list.filter((s) => !isPast(s) || isAdmin());
@@ -378,6 +379,7 @@ function sessionCard(session) {
         <button class="btn" data-act="edit-session" data-id="${session.id}">✏️ 編輯場次</button>
         <button class="btn" data-act="export" data-id="${session.id}">📄 匯出名單 CSV</button>
         <button class="btn" data-act="signin-sheet" data-id="${session.id}">🖊️ 匯出簽到表</button>
+        <button class="btn" data-act="teams" data-id="${session.id}">👥 分隊工具</button>
         <button class="btn btn-danger" data-act="delete-session" data-id="${session.id}">🗑️ 刪除場次</button>` : ""}
     </div>
   </article>`;
@@ -403,14 +405,16 @@ function rosterHTML(session) {
         <label><input type="checkbox" data-toggle="paid" data-id="${s.id}" ${priv.paid ? "checked" : ""}> 已繳費（${feeOf(session, s.gender)} 元）</label>
         <label><input type="checkbox" data-toggle="attended" data-id="${s.id}" ${priv.attended ? "checked" : ""}> 已到場</label>
         <label><input type="checkbox" data-toggle="noShow" data-id="${s.id}" ${priv.noShow ? "checked" : ""}> 放鳥</label>
+        ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}
       </div>` : "";
     const actions = [];
     if (mine || isAdmin()) actions.push(`<button class="btn btn-small" data-act="edit-signup" data-id="${s.id}">編輯</button>`);
+    if (mine) actions.push(`<button class="btn btn-small" data-act="pay-report" data-id="${s.id}">💳 回報繳費</button>`);
     if (mine) actions.push(`<button class="btn btn-small btn-danger" data-act="cancel-mine" data-id="${s.id}">取消我的報名</button>`);
     else if (isAdmin()) actions.push(`<button class="btn btn-small btn-danger" data-act="cancel-admin" data-id="${s.id}">移除</button>`);
     return `<li class="${mine ? "mine" : ""}">
       <span class="row-actions">${actions.join("")}</span>
-      ${i + 1}. ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>
+      ${i + 1}. ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${s.level ? ` <span class="tag">${esc(s.level)}</span>` : ""}
       ${mine ? `<span class="tag">我</span>` : ""}${adminBits}
     </li>`;
   };
@@ -481,6 +485,10 @@ function signupForm(session, existing = null, manual = false) {
         <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（${session.feeFemale} 元）</label>
         <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（${session.feeMale} 元）</label>
       </div></div>
+    <div class="field"><label>程度（分隊參考）</label>
+      <div class="radio-row">
+        ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
+      </div></div>
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
     <div class="field"><label>備註（選填）</label>
@@ -494,7 +502,7 @@ function signupForm(session, existing = null, manual = false) {
   $("#signupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const data = { name: fd.get("name").trim(), gender: fd.get("gender"), contact: fd.get("contact").trim(), note: fd.get("note").trim() };
+    const data = { name: fd.get("name").trim(), gender: fd.get("gender"), level: fd.get("level") || "中階", contact: fd.get("contact").trim(), note: fd.get("note").trim() };
     const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
     try {
       if (existing) { await opUpdateSignup(existing, data); toast("已更新報名資料"); }
@@ -521,6 +529,12 @@ function sessionForm(existing = null) {
       <div class="field"><label>開始時間</label><input type="time" name="startTime" required value="${d.startTime}"></div>
       <div class="field"><label>結束時間</label><input type="time" name="endTime" required value="${d.endTime}"></div>
     </div>
+    <div class="field"><label>場地範本</label><select id="venuePreset">
+      <option value="">自訂地點</option>
+      <option value="羅東高中體育館">羅東高中體育館</option>
+      <option value="羅東運動公園">羅東運動公園</option>
+      <option value="宜蘭運動公園體育館">宜蘭運動公園體育館</option>
+    </select></div>
     <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
     <div class="grid2">
       <div class="field"><label>名額</label><input type="number" name="capacity" required min="1" max="100" value="${d.capacity}"></div>
@@ -541,6 +555,9 @@ function sessionForm(existing = null) {
     </div>
   </form>`);
   $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#venuePreset").addEventListener("change", (e) => {
+    if (e.target.value) $("#sessionForm [name=location]").value = e.target.value;
+  });
   $("#sessionForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -655,6 +672,8 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "export") exportCSV(session);
     else if (act === "signin-sheet") exportSigninSheet(session);
     else if (act === "ai-announce") aiAnnounce(session);
+    else if (act === "teams") openTeams(session);
+    else if (act === "pay-report") openPayReport(id);
     else if (act === "ics") downloadICS(session);
     else if (act === "announce") {
       const text = announcement(session);
@@ -785,6 +804,94 @@ function renderMySignups() {
   box.querySelectorAll("[data-act]").forEach((b) =>
     b.addEventListener("click", () => handleAction(b.dataset.act, b.dataset.id)));
 }
+
+
+function openTeams(session) {
+  const { confirmed } = roster(session);
+  if (!confirmed.length) { toast("尚無正式名單"); return; }
+  openModal("分隊工具", `
+    <p class="muted">依性別與程度均衡隨機分隊（正式 ${confirmed.length} 人）</p>
+    <div style="display:flex;gap:8px;align-items:center;margin:10px 0">
+      <label>隊數 <select id="teamCount">${[2,3,4].map((n) => `<option ${n === 3 ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+      <button class="btn btn-primary" id="teamGo" type="button">🎲 抽籤分隊</button>
+    </div>
+    <div id="teamResult"></div>`);
+  const draw = () => {
+    const n = Number($("#teamCount").value);
+    const score = { "進階": 3, "中階": 2, "初學": 1 };
+    const pool = [...confirmed].sort(() =>
+      Math.random() - 0.5).sort((a, b) =>
+      (score[b.level] || 2) - (score[a.level] || 2) ||
+      (a.gender === b.gender ? 0 : a.gender === "female" ? -1 : 1));
+    const teams = Array.from({ length: n }, () => []);
+    pool.forEach((s, i) => {
+      const round = Math.floor(i / n);
+      const idx = round % 2 === 0 ? i % n : n - 1 - (i % n);
+      teams[idx].push(s);
+    });
+    const order = [];
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) order.push(`${i + 1}隊 vs ${j + 1}隊`);
+    const text = teams.map((t, i) =>
+      `【${i + 1}隊】${t.map((s) => s.name).join("、")}`).join("\n") +
+      `\n對戰順序：${order.join(" → ")}`;
+    $("#teamResult").innerHTML =
+      teams.map((t, i) => `<h4>${i + 1}隊（${t.length}人）</h4><p>${t.map((s) =>
+        `${esc(s.name)}<span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>`).join(" ")}</p>`).join("") +
+      `<p class="muted">對戰順序：${order.join(" → ")}</p>
+       <div class="form-actions"><button class="btn btn-teal" id="teamCopy" type="button">複製分隊結果</button></div>`;
+    $("#teamCopy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(`🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} 分隊\n${text}`);
+      toast("分隊結果已複製");
+    });
+  };
+  $("#teamGo").addEventListener("click", draw);
+  draw();
+}
+
+function openPayReport(signupId) {
+  const info = window.PAY_INFO || "";
+  openModal("回報繳費", `
+    ${info ? `<p>繳費方式：<strong>${esc(info)}</strong></p>` : `<p class="muted">管理員尚未設定轉帳資訊，請現場繳費或洽管理員。</p>`}
+    <form id="payForm">
+      <div class="field"><label>轉帳末五碼</label>
+        <input type="text" name="last5" required maxlength="5" pattern="[0-9]{5}" placeholder="例：12345"></div>
+      <div class="form-actions"><button type="submit" class="btn btn-primary">送出回報</button></div>
+    </form>`);
+  $("#payForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const last5 = new FormData(e.target).get("last5").trim();
+    try {
+      const { F, db } = fb;
+      await F.updateDoc(F.doc(db, "signups_private", signupId),
+        { payLast5: last5, updatedAt: F.serverTimestamp() });
+      toast("已回報，管理員核對後會標記已繳費");
+      closeModal();
+    } catch (err) { toast("回報失敗：" + err.message); }
+  });
+}
+
+async function openStats() {
+  openModal("出席統計", `<p class="muted">載入中…</p>`);
+  try {
+    const { F, db } = fb;
+    const [pubSnap, privSnap] = await Promise.all([
+      F.getDocs(F.collection(db, "signups_public")),
+      F.getDocs(F.collection(db, "signups_private")),
+    ]);
+    const privById = {};
+    privSnap.forEach((d) => { privById[d.id] = d.data(); });
+    const byName = {};
+    pubSnap.forEach((d) => {
+      const s = d.data(); const p = privById[d.id] || {};
+      const r = byName[s.name] ||= { signup: 0, attended: 0, noShow: 0, paid: 0 };
+      r.signup++; if (p.attended) r.attended++; if (p.noShow) r.noShow++; if (p.paid) r.paid++;
+    });
+    const rows = Object.entries(byName).sort((a, b) => b[1].attended - a[1].attended)
+      .map(([name, r], i) => `<li>${i + 1}. ${esc(name)}・報名 ${r.signup}・到場 ${r.attended}・放鳥 ${r.noShow}</li>`).join("");
+    openModal("出席統計", `<div class="roster"><ol>${rows || "<li>尚無資料</li>"}</ol></div>`);
+  } catch (err) { openModal("出席統計", `<p>載入失敗：${esc(err.message)}</p>`); }
+}
+$("#statsBtn")?.addEventListener("click", openStats);
 
 function openSubscribe() {
   const endpoint = window.NOTIFY_ENDPOINT || "";

@@ -18,3 +18,6 @@ window.ADMIN_EMAILS = [
 
 // 新報名 email 提醒的 Apps Script 網址（部署後填入，見 SETUP.md）。留空表示不寄提醒信。
 window.NOTIFY_ENDPOINT = "https://script.google.com/macros/s/AKfycbwsj0FScUgGXmBvO-CcwgCF2DQaiJeHmDtXLuuLDh7M5WV9bENYm03pYSDOTodTwJGW/exec";
+
+// 繳費資訊（轉帳帳號/LINE Pay），填好後球友回報繳費時會顯示
+window.PAY_INFO = "";

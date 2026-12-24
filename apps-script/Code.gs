@@ -181,7 +181,7 @@ function handlePromoted_(data) {
   var email = field_(priv, 'email');
   if (email) {
     sendMail_(email, '候補遞補成功：' + (data.sessionLabel || '排球臨打'),
-      field_(pub, 'name') + ' 你好，你已從候補遞補為正式名單，記得準時到場喔！');
+      field_(pub, 'name') + ' 你好，你已從候補遞補為正式名單！請於 2 小時內（或場次開始前）回覆確認參加，逾時名額可能釋出。記得準時到場喔！');
     props.setProperty('promoted:' + signupId, '1');
   }
   return reply_('ok');
@@ -246,4 +246,23 @@ function autoOpenWednesday() {
         updatedAt: { timestampValue: new Date().toISOString() } } }) });
     handleOpenNotify_({ sessionId: sid });
   });
+}
+
+// 每週三 17:00 公告文寄給管理員（觸發條件：週計時器、星期三、下午5-6點）
+function wednesdayAnnounce() {
+  var sat = new Date(Date.now() + 3 * 24 * 3600 * 1000);
+  var satStr = Utilities.formatDate(sat, 'Asia/Taipei', 'yyyy-MM-dd');
+  var sessions = fsFetch_('sessions?pageSize=100');
+  var lines = [];
+  (sessions.documents || []).forEach(function (sess) {
+    if (field_(sess, 'date') !== satStr) return;
+    var net = field_(sess, 'netType') === 'female' ? '女網' : '男網';
+    lines.push(satStr + ' ' + field_(sess, 'startTime') + '-' + field_(sess, 'endTime') +
+      ' ' + net + ' @' + field_(sess, 'location') +
+      '（18:00 開放報名）');
+  });
+  if (!lines.length) return;
+  MailApp.sendEmail(ADMIN_EMAIL, '今日公告文（複製貼上即可）',
+    '🏐 排球臨打公告\n' + lines.join('\n') + '\n報名：' + SITE_URL +
+    '\n18:00 開放報名，名額有限！');
 }
