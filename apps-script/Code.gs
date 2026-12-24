@@ -8,8 +8,41 @@ var PROJECT_ID = 'ldvc-season';
 var FIREBASE_API_KEY = 'AIzaSyB8rbTYBZwMyyP219Hdq9zySIGGGEm5U6Q';
 var SITE_URL = 'https://g11224465-blip.github.io/ldvc-season/';
 
-function doGet() {
+function doGet(e) {
+  if (e && e.parameter && e.parameter.action === 'ics') return icsFeed_();
   return ContentService.createTextOutput('ok');
+}
+
+// 行事曆訂閱：把所有場次輸出成 ICS，用戶訂閱後自動同步
+function icsFeed_() {
+  var url = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID +
+    '/databases/(default)/documents/sessions?pageSize=100&key=' + FIREBASE_API_KEY;
+  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  var docs = (JSON.parse(res.getContentText()).documents) || [];
+  var lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//LDVC//Volleyball Signup//ZH',
+    'X-WR-CALNAME:排球臨打場次', 'X-WR-TIMEZONE:Asia/Taipei',
+    'BEGIN:VTIMEZONE', 'TZID:Asia/Taipei', 'BEGIN:STANDARD',
+    'DTSTART:19700101T000000', 'TZOFFSETFROM:+0800', 'TZOFFSETTO:+0800',
+    'END:STANDARD', 'END:VTIMEZONE'];
+  docs.forEach(function (doc) {
+    var f = doc.fields || {};
+    var get = function (k) { return f[k] && (f[k].stringValue || f[k].integerValue) || ''; };
+    var date = get('date'); if (!date) return;
+    var id = doc.name.split('/').pop();
+    var net = get('netType') === 'female' ? '女網' : '男網';
+    var status = get('status');
+    var dt = function (t) { return date.replace(/-/g, '') + 'T' + t.replace(':', '') + '00'; };
+    lines.push('BEGIN:VEVENT', 'UID:' + id + '@ldvc-season',
+      'DTSTART;TZID=Asia/Taipei:' + dt(get('startTime')),
+      'DTEND;TZID=Asia/Taipei:' + dt(get('endTime')),
+      'SUMMARY:排球臨打 ' + net + (status === 'draft' ? '（尚未開放）' : ''),
+      'LOCATION:' + get('location'),
+      'DESCRIPTION:報名：' + SITE_URL,
+      'END:VEVENT');
+  });
+  lines.push('END:VCALENDAR');
+  return ContentService.createTextOutput(lines.join('\r\n'))
+    .setMimeType(ContentService.MimeType.ICAL);
 }
 
 function doPost(e) {

@@ -717,6 +717,27 @@ function renderMySignups() {
   box.querySelectorAll("[data-act]").forEach((b) =>
     b.addEventListener("click", () => handleAction(b.dataset.act, b.dataset.id)));
 }
+
+function openSubscribe() {
+  const endpoint = window.NOTIFY_ENDPOINT || "";
+  const icsUrl = endpoint ? endpoint + "?action=ics" : "";
+  const webcal = icsUrl.replace(/^https:/, "webcal:");
+  const google = "https://calendar.google.com/calendar/r?cid=" + encodeURIComponent(icsUrl);
+  openModal("訂閱行事曆", `
+    <p class="muted">訂閱後，目前公告與之後新增的場次會自動同步到你的行事曆。</p>
+    <div style="display:flex;flex-direction:column;gap:10px;margin:14px 0">
+      <a class="btn btn-primary" style="text-align:center;text-decoration:none" href="${google}" target="_blank" rel="noopener">📅 加入 Google 行事曆</a>
+      <a class="btn" style="text-align:center;text-decoration:none" href="${webcal}">🍎 加入 Apple 行事曆</a>
+      <button class="btn" id="copyIcsBtn" type="button">🔗 複製訂閱連結（Outlook 等）</button>
+    </div>
+    <p class="muted">Google 同步可能延遲數小時；Apple 約每小時更新。</p>`);
+  $("#copyIcsBtn").addEventListener("click", async () => {
+    await navigator.clipboard.writeText(icsUrl);
+    toast("訂閱連結已複製");
+  });
+}
+$("#subscribeBtn")?.addEventListener("click", openSubscribe);
+
 $("#adminBtn").addEventListener("click", async () => {
   if (DEMO) { state.demoAdmin = !state.demoAdmin; render(); toast(state.demoAdmin ? "已進入示範管理模式" : "已離開示範管理模式"); return; }
   if (!fb) return;

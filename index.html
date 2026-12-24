@@ -34,7 +34,7 @@
   <section id="adminBanner" class="banner admin-banner" hidden></section>
 
   <section class="card calendar-card">
-    <h2 class="cal-title">場次行事曆</h2>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 class="cal-title" style="margin:0">場次行事曆</h2><button id="subscribeBtn" class="btn" type="button">🔔 訂閱行事曆</button></div>
     <div id="calendarBox"></div>
     <p class="muted">點有場次的日期可跳到該場次；每場卡片可加入 Google 行事曆或下載 ICS 匯入手機行事曆。</p>
   </section>
@@ -80,7 +80,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js?v=2"></script>
-<script type="module" src="app.js?v=22"></script>
+<script type="module" src="app.js?v=23"></script>
   <button id="aiChatBtn" class="ai-fab" type="button">🏐 AI 小幫手</button>
 </body>
 </html>
