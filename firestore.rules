@@ -23,7 +23,7 @@ service cloud.firestore {
         && d.feeMale is int && d.feeMale >= 0 && d.feeMale <= 10000
         && d.feeFemale is int && d.feeFemale >= 0 && d.feeFemale <= 10000
         && str(d.formatDesc, 120) && str(d.note, 300)
-        && d.status in ['open','closed']
+        && d.status in ['open','closed','draft']
         && d.deadlineTs is timestamp
         && d.nextSeq is int && d.nextSeq >= 1;
     }

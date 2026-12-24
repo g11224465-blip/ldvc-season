@@ -278,6 +278,7 @@ function render() {
     ? (state.demoAdmin ? "離開示範管理" : "示範管理模式")
     : isAdmin() ? "登出管理" : "管理模式";
   $("#newSessionBtn").hidden = !isAdmin();
+  const batchBtn = $("#batchSessionBtn"); if (batchBtn) batchBtn.hidden = !isAdmin();
 
   const list = [...state.sessions].sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
   const visible = list.filter((s) => !isPast(s) || isAdmin());
@@ -296,6 +297,7 @@ function sessionCard(session) {
   const deadline = new Date(session.deadlineISO);
   const statusBadge = isPast(session)
     ? `<span class="badge badge-closed">已結束</span>`
+    : session.status === "draft" ? `<span class="badge badge-draft">尚未開放</span>`
     : !open ? `<span class="badge badge-closed">已截止</span>`
     : remaining === 0 ? `<span class="badge badge-full">額滿候補中</span>`
     : `<span class="badge badge-open">報名中</span>`;
@@ -324,6 +326,7 @@ function sessionCard(session) {
       <a class="btn" href="${googleCalUrl(session)}" target="_blank" rel="noopener">加入 Google 行事曆</a>
       <button class="btn" data-act="ics" data-id="${session.id}">下載 ICS</button>
       ${isAdmin() ? `
+        <button class="btn ${session.status === "open" ? "" : "btn-teal"}" data-act="toggle-open" data-id="${session.id}">${session.status === "open" ? "關閉報名" : "開放報名"}</button>
         <button class="btn" data-act="manual" data-id="${session.id}">手動加人</button>
         <button class="btn" data-act="edit-session" data-id="${session.id}">編輯場次</button>
         <button class="btn" data-act="export" data-id="${session.id}">匯出名單 CSV</button>
@@ -439,6 +442,7 @@ function sessionForm(existing = null) {
     <div class="grid2">
       <div class="field"><label>名額</label><input type="number" name="capacity" required min="1" max="100" value="${d.capacity}"></div>
       <div class="field"><label>狀態</label><select name="status">
+        <option value="draft" ${d.status === "draft" ? "selected" : ""}>尚未開放（預建）</option>
         <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
         <option value="closed" ${d.status === "closed" ? "selected" : ""}>關閉報名</option>
       </select></div>
@@ -494,6 +498,12 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "manual") signupForm(session, null, true);
     else if (act === "roster") showRoster(session);
     else if (act === "edit-session") sessionForm(session);
+    else if (act === "toggle-open") {
+      const next = session.status === "open" ? "closed" : "open";
+      await opSaveSession(sessionData(session, { status: next }), session.id);
+      toast(next === "open" ? "已開放報名" : "已關閉報名");
+      render();
+    }
     else if (act === "export") exportCSV(session);
     else if (act === "ics") downloadICS(session);
     else if (act === "announce") {
@@ -529,6 +539,7 @@ $("#sessionList").addEventListener("click", (e) => {
   if (b) handleAction(b.dataset.act, b.dataset.id);
 });
 $("#newSessionBtn").addEventListener("click", () => sessionForm());
+$("#batchSessionBtn")?.addEventListener("click", () => batchSessionForm());
 $("#resetDemoBtn")?.addEventListener("click", () => {
   localStorage.removeItem(DEMO_KEY);
   const data = DemoStore.load();
@@ -551,6 +562,99 @@ $("#adminBtn").addEventListener("click", async () => {
   } catch (e) { toast("登入失敗：" + e.message); }
 });
 
+
+
+/* ---------- 預建場次（批次建立，管理員再逐場開放） ---------- */
+function sessionData(session, overrides = {}) {
+  const { title, date, startTime, endTime, location, netType, capacity,
+    feeMale, feeFemale, formatDesc, note, status, deadlineISO } = session;
+  return { title: title || "", date, startTime, endTime, location, netType, capacity,
+    feeMale, feeFemale, formatDesc, note, status, deadlineISO, ...overrides };
+}
+async function opBatchCreate(list) {
+  const exists = new Set(state.sessions.map((s) => `${s.date}|${s.netType}|${s.startTime}`));
+  const fresh = list.filter((s) => !exists.has(`${s.date}|${s.netType}|${s.startTime}`));
+  const skipped = list.length - fresh.length;
+  if (DEMO) {
+    fresh.forEach((s, i) => state.sessions.push({ id: "demo-batch-" + Date.now() + "-" + i, nextSeq: 1, ...s }));
+    state.sessions.sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+    demoPersist(); render();
+    return { created: fresh.length, skipped };
+  }
+  const { F, db } = fb;
+  const batch = F.writeBatch(db);
+  fresh.forEach((s) => {
+    const payload = { ...s, deadlineTs: F.Timestamp.fromDate(new Date(s.deadlineISO)),
+      nextSeq: 1, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp(), createdBy: state.user.email };
+    delete payload.deadlineISO;
+    batch.set(F.doc(F.collection(db, "sessions")), payload);
+  });
+  await batch.commit();
+  return { created: fresh.length, skipped };
+}
+function batchSessionForm() {
+  openModal("批次預建場次", `
+  <p class="muted">依每週固定時段一次建好多週場次，狀態先設為「尚未開放」，之後在場次卡點「開放報名」逐場開放。已存在的同日同時段場次會自動跳過。</p>
+  <form id="batchForm">
+    <div class="grid2">
+      <div class="field"><label>第一場日期</label><input type="date" name="startDate" required value="${nextSaturday()}"></div>
+      <div class="field"><label>建立週數</label><input type="number" name="weeks" required min="1" max="26" value="4"></div>
+    </div>
+    <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="羅東高中體育館"></div>
+    <div class="grid2">
+      <div class="field"><label>每場名額</label><input type="number" name="capacity" required min="1" max="100" value="18"></div>
+      <div class="field"><label>賽制說明</label><input type="text" name="formatDesc" maxlength="120" value="18人3隊循環賽或15人制分組（現場抽籤分組）"></div>
+    </div>
+    <div class="field"><label><input type="checkbox" name="useFemale" checked> 女網場</label>
+      <div class="grid2">
+        <div class="field"><label>開始</label><input type="time" name="fStart" value="12:10"></div>
+        <div class="field"><label>結束</label><input type="time" name="fEnd" value="15:10"></div>
+        <div class="field"><label>費用（女）</label><input type="number" name="fFeeFemale" min="0" value="120"></div>
+        <div class="field"><label>費用（男）</label><input type="number" name="fFeeMale" min="0" value="150"></div>
+      </div></div>
+    <div class="field"><label><input type="checkbox" name="useMale" checked> 男網場</label>
+      <div class="grid2">
+        <div class="field"><label>開始</label><input type="time" name="mStart" value="15:10"></div>
+        <div class="field"><label>結束</label><input type="time" name="mEnd" value="18:10"></div>
+        <div class="field"><label>費用（女）</label><input type="number" name="mFeeFemale" min="0" value="150"></div>
+        <div class="field"><label>費用（男）</label><input type="number" name="mFeeMale" min="0" value="150"></div>
+      </div></div>
+    <div class="form-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="submit" class="btn btn-primary">預建場次</button>
+    </div>
+  </form>`);
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#batchForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const templates = [];
+    if (fd.get("useFemale")) templates.push({ netType: "female", startTime: fd.get("fStart"), endTime: fd.get("fEnd"),
+      feeFemale: Number(fd.get("fFeeFemale")), feeMale: Number(fd.get("fFeeMale")) });
+    if (fd.get("useMale")) templates.push({ netType: "male", startTime: fd.get("mStart"), endTime: fd.get("mEnd"),
+      feeFemale: Number(fd.get("mFeeFemale")), feeMale: Number(fd.get("mFeeMale")) });
+    if (!templates.length) { toast("至少勾選一種網別"); return; }
+    const list = [];
+    const base = new Date(fd.get("startDate") + "T00:00:00");
+    const p2 = (n) => String(n).padStart(2, "0");
+    for (let w = 0; w < Number(fd.get("weeks")); w++) {
+      const d = new Date(base); d.setDate(d.getDate() + w * 7);
+      const dateStr = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+      templates.forEach((t) => list.push({
+        title: "", date: dateStr, ...t,
+        location: fd.get("location").trim(), capacity: Number(fd.get("capacity")),
+        formatDesc: fd.get("formatDesc").trim(), note: "", status: "draft",
+        deadlineISO: new Date(dateStr + "T09:00:00").toISOString(),
+      }));
+    }
+    const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try {
+      const r = await opBatchCreate(list);
+      toast(`已預建 ${r.created} 場${r.skipped ? `，跳過已存在的 ${r.skipped} 場` : ""}`);
+      closeModal(); render();
+    } catch (err) { toast("建立失敗：" + err.message); btn.disabled = false; }
+  });
+}
 
 /* ---------- 行事曆 ---------- */
 function calDateTime(dateStr, timeStr) {
@@ -607,7 +711,7 @@ function renderCalendar() {
     const list = (byDate[dateStr] || []).sort((a, b) => a.startTime.localeCompare(b.startTime));
     cells += `<div class="cal-cell ${dateStr === todayStr ? "today" : ""}" ${list.length ? `data-cal-date="${dateStr}"` : ""}>
       <span class="cal-day">${d}</span>
-      ${list.map((s) => `<span class="cal-event ${s.netType}">${s.startTime} ${netLabel(s.netType)}</span>`).join("")}
+      ${list.map((s) => `<span class="cal-event ${s.netType} ${s.status === "draft" ? "draft" : ""}">${s.startTime} ${netLabel(s.netType)}${s.status === "draft" ? "・未開放" : ""}</span>`).join("")}
     </div>`;
   }
   box.innerHTML = `

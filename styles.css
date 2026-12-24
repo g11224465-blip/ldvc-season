@@ -91,3 +91,40 @@ a.btn{text-decoration:none;display:inline-block}
 .cal-event{display:block;border-radius:5px;padding:1px 4px;margin-top:2px;color:#fff;font-size:11px;line-height:1.35}
 .cal-event.female{background:var(--female)} .cal-event.male{background:var(--male)}
 .session-card.flash{outline:3px solid var(--orange);outline-offset:2px}
+
+/* ---------- 可愛清爽風格 ---------- */
+body{background:#fff9f2 radial-gradient(#ffe3ec 1.6px, transparent 1.7px);background-size:auto,22px 22px}
+.topbar{background:linear-gradient(120deg,#f9a8c9,#7dd3c8);border-radius:0 0 26px 26px;box-shadow:0 6px 18px rgba(249,168,201,.35)}
+.brand h1{color:#5b3a4a;text-shadow:0 1px 0 rgba(255,255,255,.6)}
+.brand p{color:#6d4c5e;opacity:1}
+.ball{filter:drop-shadow(0 3px 4px rgba(0,0,0,.15));animation:bob 2.6s ease-in-out infinite}
+@keyframes bob{0%,100%{transform:translateY(0) rotate(-4deg)}50%{transform:translateY(-4px) rotate(4deg)}}
+@media(prefers-reduced-motion:reduce){.ball{animation:none}}
+.card{border:none;border-radius:22px;box-shadow:0 4px 16px rgba(180,120,140,.13)}
+.btn{border-radius:999px;border-color:#f3d7e0;box-shadow:0 2px 6px rgba(180,120,140,.12);transition:transform .12s}
+.btn:hover{transform:translateY(-1px);border-color:#f0b8cc}
+.btn-primary{background:linear-gradient(120deg,#fb7185,#f97316);border-color:transparent;box-shadow:0 4px 12px rgba(249,115,22,.35)}
+.btn-primary:hover{background:linear-gradient(120deg,#f43f5e,#ea580c);border-color:transparent}
+.btn-teal{background:linear-gradient(120deg,#2dd4bf,#0f766e);border-color:transparent}
+.btn-ghost{background:rgba(255,255,255,.55);border-color:rgba(255,255,255,.8);color:#5b3a4a;font-weight:700}
+.badge-female{background:#ffe4ec;color:#be185d}
+.badge-male{background:#dbeafe;color:#1d4ed8}
+.badge-open{background:#dcfce7;color:#15803d}
+.badge-full{background:#fef3c7;color:#b45309}
+.badge-closed{background:#e5e7eb;color:#6b7280}
+.badge-draft{background:#ede9fe;color:#6d28d9}
+.progress{background:#fdf2f5}
+.progress>div{background:linear-gradient(90deg,#f9a8c9,#fb923c)}
+.cal-cell{background:#fff;border-color:#fbe4ec;border-radius:12px}
+.cal-cell.today{border-color:#fb7185;background:#fff1f5}
+.cal-event.female{background:#ffe4ec;color:#be185d}
+.cal-event.male{background:#dbeafe;color:#1d4ed8}
+.cal-event.draft{opacity:.55;border:1px dashed currentColor;background:#fff}
+.modal{border-radius:26px 26px 0 0}
+@media(min-width:640px){.modal{border-radius:26px}}
+form input[type=text],form input[type=number],form input[type=date],form input[type=time],form input[type=datetime-local],form select,form textarea{border-radius:14px;border-color:#f3d7e0}
+form input:focus,form select:focus,form textarea:focus{outline:2px solid #f9a8c9;border-color:#f9a8c9}
+.radio-row label{border-radius:14px;border-color:#f3d7e0}
+.banner{border-radius:18px}
+.tag.f{background:#ffe4ec}.tag.m{background:#dbeafe}
+.toolbar-actions{display:flex;gap:8px;flex-wrap:wrap}
