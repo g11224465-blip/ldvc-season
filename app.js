@@ -935,10 +935,18 @@ function aiChatModal() {
 async function aiAnnounce(session) {
   openModal("AI 公告文案", `<p class="muted">生成中…</p>`);
   try {
-    const text = await callAi("announce", { context: aiContext() +
-      `\n請只針對這一場寫公告:${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)}` });
+    const sameDay = state.sessions.filter((s) => s.date === session.date);
+    const detail = sameDay.map((s) => {
+      const { confirmed, waitlist } = roster(s);
+      return `${s.startTime}–${s.endTime} ${netLabel(s.netType)} 地點:${s.location} 費用:女${s.feeFemale}/男${s.feeMale} ` +
+        `正式${confirmed.length}/${s.capacity} 缺額${Math.max(0, s.capacity - confirmed.length)} 候補${waitlist.length} ` +
+        `賽制:${s.formatDesc || "現場分組"} 狀態:${s.status === "open" ? "開放報名" : s.status === "draft" ? "尚未開放" : "已關閉"}`;
+    }).join("\n");
+    const text = await callAi("announce", { context:
+      `日期:${fmtDate(session.date)}\n當天共 ${sameDay.length} 場:\n${detail}\n報名連結:${location.origin}${location.pathname}\n` +
+      `請把當天所有場次寫在同一則公告裡,每場分段列出時間、網別、缺額和費用。` });
     openModal("AI 公告文案", `
-      <textarea id="aiAnnounceText" rows="10" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
+      <textarea id="aiAnnounceText" rows="14" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
       <div class="form-actions"><button class="btn btn-primary" id="aiAnnounceCopy">複製公告</button></div>`);
     $("#aiAnnounceCopy").addEventListener("click", async () => {
       await navigator.clipboard.writeText($("#aiAnnounceText").value);
