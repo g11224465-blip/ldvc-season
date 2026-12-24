@@ -414,7 +414,7 @@ function rosterHTML(session) {
     else if (isAdmin()) actions.push(`<button class="btn btn-small btn-danger" data-act="cancel-admin" data-id="${s.id}">移除</button>`);
     return `<li class="${mine ? "mine" : ""}">
       <span class="row-actions">${actions.join("")}</span>
-      ${i + 1}. ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${s.level ? ` <span class="tag">${esc(s.level)}</span>` : ""}
+      ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${s.level ? ` <span class="tag">${esc(s.level)}</span>` : ""}
       ${mine ? `<span class="tag">我</span>` : ""}${adminBits}
     </li>`;
   };
@@ -953,7 +953,7 @@ async function openStats() {
       r.signup++; if (p.attended) r.attended++; if (p.noShow) r.noShow++; if (p.paid) r.paid++;
     });
     const rows = Object.entries(byName).sort((a, b) => b[1].attended - a[1].attended)
-      .map(([name, r], i) => `<li>${i + 1}. ${esc(name)}・報名 ${r.signup}・到場 ${r.attended}・放鳥 ${r.noShow}</li>`).join("");
+      .map(([name, r], i) => `<li>${esc(name)}・報名 ${r.signup}・到場 ${r.attended}・放鳥 ${r.noShow}</li>`).join("");
     openModal("出席統計", `<div class="roster"><ol>${rows || "<li>尚無資料</li>"}</ol></div>`);
   } catch (err) { openModal("出席統計", `<p>載入失敗：${esc(err.message)}</p>`); }
 }
