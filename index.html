@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>排球臨打報名</title>
 <meta name="description" content="排球臨打場次報名、候補與名單查詢">
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
 <header class="topbar">
@@ -37,6 +37,8 @@
     <p class="muted">點有場次的日期可跳到該場次；每場卡片可加入 Google 行事曆或下載 ICS 匯入手機行事曆。</p>
   </section>
 
+  <section id="mySignups" class="card calendar-card" hidden></section>
+
   <section class="toolbar">
     <div>
       <h2>近期場次</h2>
@@ -54,7 +56,7 @@
   <section class="howto card">
     <h3>報名說明</h3>
     <ul>
-      <li>不用註冊帳號，填姓名、性別與聯絡方式即可報名。</li>
+      <li>不用註冊帳號也能報名；登入信箱（Google 或信箱密碼）後報名，換裝置也能管理自己的報名。</li>
       <li>公開名單只顯示姓名與性別；聯絡方式只有管理者看得到。</li>
       <li>取消報名請用同一台裝置開啟本頁，在名單中點「取消我的報名」；換裝置無法取消時請聯絡管理者。</li>
       <li>費用於現場繳交，金額依場次公告。</li>
@@ -75,6 +77,6 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js"></script>
-<script type="module" src="app.js?v=4"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>

@@ -127,7 +127,7 @@ async function initFirebase() {
 
   A.onAuthStateChanged(fb.auth, async (user) => {
     if (!user) { await A.signInAnonymously(fb.auth); return; }
-    state.user = { uid: user.uid, email: user.email || "", isAdmin: ADMIN_EMAILS.includes(user.email || "") };
+    state.user = { uid: user.uid, email: user.email || "", isAnonymous: !!user.isAnonymous, isAdmin: ADMIN_EMAILS.includes(user.email || "") };
     subscribeSignups();
     render();
   });
@@ -273,10 +273,12 @@ function render() {
   $("#demoBanner").hidden = !DEMO;
   $("#modeLine").textContent = DEMO
     ? "示範模式（資料只存本機）"
-    : isAdmin() ? `管理模式：${state.user.email}` : "球友報名頁";
+    : isAdmin() ? `管理模式：${state.user.email}`
+    : state.user && state.user.email ? `已登入：${state.user.email}` : "球友報名頁";
   $("#adminBtn").textContent = DEMO
     ? (state.demoAdmin ? "離開示範管理" : "示範管理模式")
-    : isAdmin() ? "登出管理" : "管理模式";
+    : isAdmin() ? "登出管理"
+    : state.user && state.user.email ? "登出" : "登入／管理";
   $("#newSessionBtn").hidden = !isAdmin();
   const batchBtn = $("#batchSessionBtn"); if (batchBtn) batchBtn.hidden = !isAdmin();
 
@@ -285,6 +287,7 @@ function render() {
   $("#emptyState").hidden = visible.length > 0;
   $("#sessionList").innerHTML = visible.map(sessionCard).join("");
   renderCalendar();
+  renderMySignups();
   checkNewSignups();
 }
 
@@ -545,24 +548,101 @@ $("#resetDemoBtn")?.addEventListener("click", () => {
   const data = DemoStore.load();
   Object.assign(state, data); render(); toast("示範資料已重置");
 });
+function authErrorText(e) {
+  const map = {
+    "auth/invalid-credential": "信箱或密碼不正確",
+    "auth/user-not-found": "這個信箱尚未註冊，請先註冊",
+    "auth/wrong-password": "密碼不正確",
+    "auth/email-already-in-use": "這個信箱已註冊，請直接登入",
+    "auth/weak-password": "密碼至少需要 6 個字元",
+    "auth/invalid-email": "信箱格式不正確",
+    "auth/operation-not-allowed": "此登入方式尚未在 Firebase 主控台啟用",
+    "auth/popup-closed-by-user": "登入視窗已關閉",
+  };
+  return map[e.code] || e.message;
+}
+function loginModal() {
+  openModal("登入", `
+  <p class="muted">登入後報名會綁定你的信箱，換手機或電腦也能查看、編輯、取消自己的報名。管理員請用管理者 Gmail 登入。</p>
+  <button class="btn btn-teal" id="googleLoginBtn" type="button" style="width:100%">使用 Google 登入</button>
+  <form id="emailLoginForm" style="margin-top:16px">
+    <div class="field"><label>信箱</label><input type="text" name="email" required autocomplete="email" placeholder="you@example.com"></div>
+    <div class="field"><label>密碼</label><input type="password" name="password" required autocomplete="current-password" placeholder="至少 6 個字元"
+      style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px 12px;font-size:15px;font-family:inherit"></div>
+    <div class="form-actions" style="justify-content:space-between">
+      <button type="button" class="btn btn-small" id="resetPwBtn">忘記密碼</button>
+      <span>
+        <button type="button" class="btn" id="registerBtn">註冊</button>
+        <button type="submit" class="btn btn-primary">信箱登入</button>
+      </span>
+    </div>
+  </form>`);
+  const { A } = fb;
+  $("#googleLoginBtn").addEventListener("click", async () => {
+    try {
+      const cred = await A.signInWithPopup(fb.auth, new A.GoogleAuthProvider());
+      toast(ADMIN_EMAILS.includes(cred.user.email || "") ? "已進入管理模式" : "登入成功");
+      closeModal();
+    } catch (e) { toast("登入失敗：" + authErrorText(e)); }
+  });
+  const creds = () => {
+    const fd = new FormData($("#emailLoginForm"));
+    return { email: fd.get("email").trim(), password: fd.get("password") };
+  };
+  $("#emailLoginForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const { email, password } = creds();
+    try { await A.signInWithEmailAndPassword(fb.auth, email, password); toast("登入成功"); closeModal(); }
+    catch (err) { toast("登入失敗：" + authErrorText(err)); }
+  });
+  $("#registerBtn").addEventListener("click", async () => {
+    const { email, password } = creds();
+    if (!email || !password) { toast("請先填信箱和密碼"); return; }
+    try { await A.createUserWithEmailAndPassword(fb.auth, email, password); toast("註冊並登入成功"); closeModal(); }
+    catch (err) { toast("註冊失敗：" + authErrorText(err)); }
+  });
+  $("#resetPwBtn").addEventListener("click", async () => {
+    const { email } = creds();
+    if (!email) { toast("請先填信箱"); return; }
+    try { await A.sendPasswordResetEmail(fb.auth, email); toast("重設密碼信已寄出，請收信"); }
+    catch (err) { toast("寄送失敗：" + authErrorText(err)); }
+  });
+}
+function renderMySignups() {
+  const box = $("#mySignups");
+  if (!box) return;
+  if (!state.user) { box.hidden = true; return; }
+  const mine = state.publicSignups.filter((s) => s.uid === state.user.uid);
+  if (!mine.length) { box.hidden = true; return; }
+  const rows = mine.map((s) => {
+    const session = state.sessions.find((x) => x.id === s.sessionId);
+    if (!session) return "";
+    const { confirmed } = roster(session);
+    const isConfirmed = confirmed.some((x) => x.id === s.id);
+    return `<li>
+      <span class="row-actions">
+        <button class="btn btn-small" data-act="edit-signup" data-id="${s.id}">編輯</button>
+        <button class="btn btn-small btn-danger" data-act="cancel-mine" data-id="${s.id}">取消報名</button>
+      </span>
+      ${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${netLabel(session.netType)}・${esc(session.location)}
+      <span class="tag">${isConfirmed ? "正式" : "候補"}</span>
+      <div class="sub">${esc(s.name)}（${s.gender === "female" ? "女" : "男"}）・費用 ${feeOf(session, s.gender)} 元</div>
+    </li>`;
+  }).join("");
+  box.hidden = false;
+  box.innerHTML = `<h2 class="cal-title">我的報名</h2><div class="roster"><ol>${rows}</ol></div>
+    ${state.user.isAnonymous ? `<p class="muted">你目前是匿名報名，只能用這台裝置管理；登入信箱後再報名，換裝置也能管理。</p>` : ""}`;
+  box.querySelectorAll("[data-act]").forEach((b) =>
+    b.addEventListener("click", () => handleAction(b.dataset.act, b.dataset.id)));
+}
 $("#adminBtn").addEventListener("click", async () => {
   if (DEMO) { state.demoAdmin = !state.demoAdmin; render(); toast(state.demoAdmin ? "已進入示範管理模式" : "已離開示範管理模式"); return; }
   if (!fb) return;
-  const { A } = fb;
-  try {
-    if (isAdmin()) { await A.signOut(fb.auth); toast("已登出管理模式"); }
-    else {
-      const provider = new A.GoogleAuthProvider();
-      const cred = await A.signInWithPopup(fb.auth, provider);
-      if (!ADMIN_EMAILS.includes(cred.user.email || "")) {
-        toast("這個 Google 帳號不是管理者");
-        await A.signOut(fb.auth);
-      } else toast("已進入管理模式");
-    }
-  } catch (e) { toast("登入失敗：" + e.message); }
+  if (state.user && state.user.email) {
+    await fb.A.signOut(fb.auth);
+    toast("已登出");
+  } else loginModal();
 });
-
-
 
 /* ---------- 預建場次（批次建立，管理員再逐場開放） ---------- */
 function sessionData(session, overrides = {}) {
