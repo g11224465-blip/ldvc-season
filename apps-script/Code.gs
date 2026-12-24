@@ -104,7 +104,11 @@ function handleAi_(data) {
     payload: JSON.stringify({ contents: [{ parts: [{ text: prompts[action] }] }] }),
     muteHttpExceptions: true,
   });
-  if (res.getResponseCode() !== 200) return json_({ error: 'AI 服務暫時無法使用' });
+  if (res.getResponseCode() !== 200) {
+    var detail = '';
+    try { detail = JSON.parse(res.getContentText()).error.message || ''; } catch (e) {}
+    return json_({ error: 'AI 服務暫時無法使用（' + res.getResponseCode() + ' ' + detail.slice(0, 160) + '）' });
+  }
   var body = JSON.parse(res.getContentText());
   var text = (((body.candidates || [])[0] || {}).content || {}).parts;
   text = text && text[0] ? text[0].text : '';
