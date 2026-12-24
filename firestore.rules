@@ -80,13 +80,15 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','paid','attended','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','email','paid','attended','noShow','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
         && str(request.resource.data.note, 200)
+        && str(request.resource.data.email, 120)
         && request.resource.data.paid == false
         && request.resource.data.attended == false
+        && request.resource.data.noShow == false
         && request.resource.data.createdAt == request.time
         && signupWindowOpen(request.resource.data, false);
       allow update: if isAdmin()
@@ -96,6 +98,15 @@ service cloud.firestore {
           && str(request.resource.data.note, 200));
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // 開放報名 email 訂閱：任何人可訂閱自己的信箱，只有管理者可讀清單。
+    match /subscribers/{email} {
+      allow read: if isAdmin();
+      allow create, update: if request.resource.data.keys().hasOnly(['email','createdAt'])
+        && request.resource.data.email == email
+        && str(email, 120);
+      allow delete: if isAdmin();
     }
   }
 }

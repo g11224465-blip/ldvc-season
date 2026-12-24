@@ -49,6 +49,8 @@ function doPost(e) {
   try {
     var data = JSON.parse(e.postData.contents);
     if (data.type === 'ai') return handleAi_(data);
+    if (data.type === 'promoted') return handlePromoted_(data);
+    if (data.type === 'open-notify') return handleOpenNotify_(data);
     var signupId = String(data.signupId || '');
     if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId)) return reply_('bad id');
 
@@ -153,4 +155,80 @@ function handleAi_(data) {
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------- 通知信（候補遞補／開放報名／場次前提醒）----------
+// 讀私人資料需要以專案擁有者身分呼叫 Firestore：
+// 需在 appsscript.json 加入 oauthScopes 的 datastore 權限（見 SETUP.md）。
+function fsFetch_(path) {
+  var url = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID +
+    '/databases/(default)/documents/' + path;
+  var res = UrlFetchApp.fetch(url, { muteHttpExceptions: true,
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } });
+  return JSON.parse(res.getContentText());
+}
+function field_(doc, k) {
+  var f = doc && doc.fields && doc.fields[k];
+  return f ? (f.stringValue || f.integerValue || '') : '';
+}
+function sendMail_(to, subject, body) {
+  if (!to || to.indexOf('@') < 0) return;
+  MailApp.sendEmail(to, subject, body + '\n\n報名網站：' + SITE_URL);
+}
+
+// 候補遞補通知：查證該報名存在且為正式名額內，寄信給本人
+function handlePromoted_(data) {
+  var signupId = String(data.signupId || '');
+  if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId)) return reply_('bad id');
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('promoted:' + signupId)) return reply_('already');
+  var pub = fsFetch_('signups_public/' + encodeURIComponent(signupId));
+  if (!pub.fields) return reply_('not found');
+  var priv = fsFetch_('signups_private/' + encodeURIComponent(signupId));
+  var email = field_(priv, 'email');
+  if (email) {
+    sendMail_(email, '候補遞補成功：' + (data.sessionLabel || '排球臨打'),
+      field_(pub, 'name') + ' 你好，你已從候補遞補為正式名單，記得準時到場喔！');
+    props.setProperty('promoted:' + signupId, '1');
+  }
+  return reply_('ok');
+}
+
+// 開放報名通知：寄給所有 email 訂閱者（同一場只寄一次）
+function handleOpenNotify_(data) {
+  var sessionId = String(data.sessionId || '');
+  if (!/^[A-Za-z0-9_-]{3,200}$/.test(sessionId)) return reply_('bad id');
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('open:' + sessionId)) return reply_('already');
+  var sess = fsFetch_('sessions/' + encodeURIComponent(sessionId));
+  if (!sess.fields || field_(sess, 'status') !== 'open') return reply_('not open');
+  var subs = fsFetch_('subscribers?pageSize=300');
+  var net = field_(sess, 'netType') === 'female' ? '女網' : '男網';
+  var label = field_(sess, 'date') + ' ' + field_(sess, 'startTime') + ' ' + net;
+  (subs.documents || []).forEach(function (d) {
+    sendMail_(field_(d, 'email'), '開放報名：' + label + ' 排球臨打',
+      label + ' @' + field_(sess, 'location') + ' 已開放報名，名額有限，快來報名！');
+  });
+  props.setProperty('open:' + sessionId, '1');
+  return reply_('ok');
+}
+
+// 場次前一天提醒：請在 Apps Script 觸發條件設定每日執行此函式
+function dailyReminder() {
+  var tomorrow = Utilities.formatDate(
+    new Date(Date.now() + 24 * 3600 * 1000), 'Asia/Taipei', 'yyyy-MM-dd');
+  var sessions = fsFetch_('sessions?pageSize=100');
+  (sessions.documents || []).forEach(function (sess) {
+    if (field_(sess, 'date') !== tomorrow) return;
+    var sid = sess.name.split('/').pop();
+    var net = field_(sess, 'netType') === 'female' ? '女網' : '男網';
+    var label = tomorrow + ' ' + field_(sess, 'startTime') + ' ' + net;
+    var privs = fsFetch_('signups_private?pageSize=300');
+    (privs.documents || []).forEach(function (d) {
+      if (field_(d, 'sessionId') !== sid) return;
+      sendMail_(field_(d, 'email'), '明日場次提醒：' + label,
+        '提醒你明天 ' + label + ' @' + field_(sess, 'location') +
+        ' 有排球臨打，記得帶水和毛巾，準時到場喔！');
+    });
+  });
 }

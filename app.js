@@ -196,13 +196,19 @@ async function opSignup(session, { name, gender, contact, note }, manualUid = nu
     if (pubSnap.exists()) throw new Error("你已經報名這場了");
     seq = s.nextSeq;
     tx.set(pubRef, { sessionId: session.id, uid, name, gender, seq, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
-    tx.set(privRef, { sessionId: session.id, uid, contact, note, paid: false, attended: false, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.set(privRef, { sessionId: session.id, uid, contact, note, email: (state.user && state.user.email) || "", paid: false, attended: false, noShow: false, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
     tx.update(sRef, { nextSeq: seq + 1 });
   });
   return seq;
 }
 
 async function opCancel(signup) {
+  const session = state.sessions.find((s) => s.id === signup.sessionId);
+  let promoted = null;
+  if (session) {
+    const { confirmed, waitlist } = roster(session);
+    if (confirmed.some((s) => s.id === signup.id) && waitlist.length) promoted = waitlist[0];
+  }
   if (DEMO) {
     state.publicSignups = state.publicSignups.filter((s) => s.id !== signup.id);
     state.privateSignups = state.privateSignups.filter((s) => s.id !== signup.id);
@@ -213,6 +219,12 @@ async function opCancel(signup) {
   batch.delete(F.doc(db, "signups_public", signup.id));
   batch.delete(F.doc(db, "signups_private", signup.id));
   await batch.commit();
+  if (promoted && window.NOTIFY_ENDPOINT) {
+    fetch(window.NOTIFY_ENDPOINT, { method: "POST", mode: "no-cors",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify({ type: "promoted", signupId: promoted.id,
+        sessionLabel: `${fmtDate(session.date)} ${session.startTime} ${netLabel(session.netType)}` }) }).catch(() => {});
+  }
 }
 
 async function opUpdateSignup(signup, { name, gender, contact, note }) {
@@ -238,6 +250,9 @@ async function opTogglePrivate(signupId, field, value) {
 }
 
 async function opSaveSession(data, existingId = null) {
+  const dup = state.sessions.some((s) => s.id !== existingId &&
+    s.date === data.date && s.netType === data.netType && s.startTime === data.startTime);
+  if (dup) throw new Error("已有相同日期、網別與時間的場次，請勿重複建立");
   if (DEMO) {
     if (existingId) Object.assign(state.sessions.find((s) => s.id === existingId), data);
     else state.sessions.push({ id: "demo-" + Date.now(), nextSeq: 1, ...data });
@@ -288,8 +303,27 @@ function render() {
   $("#emptyState").hidden = visible.length > 0;
   $("#sessionList").innerHTML = visible.map(sessionCard).join("");
   renderCalendar();
+  fillWeather();
   renderMySignups();
   checkNewSignups();
+}
+
+const weatherCache = {};
+async function fillWeather() {
+  const els = document.querySelectorAll("[data-weather]");
+  if (!els.length) return;
+  try {
+    if (!weatherCache.data) {
+      const r = await fetch("https://api.open-meteo.com/v1/forecast?latitude=24.677&longitude=121.767&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FTaipei&forecast_days=16");
+      weatherCache.data = (await r.json()).daily;
+    }
+    const d = weatherCache.data;
+    const icons = (c) => c === 0 ? "☀️" : c <= 2 ? "🌤️" : c === 3 ? "☁️" : c >= 95 ? "⛈️" : c >= 51 ? "🌧️" : "🌦️";
+    els.forEach((el) => {
+      const i = d.time.indexOf(el.dataset.weather);
+      if (i >= 0) el.innerHTML = `<br>天氣：${icons(d.weather_code[i])} ${Math.round(d.temperature_2m_min[i])}–${Math.round(d.temperature_2m_max[i])}°C・降雨機率 ${d.precipitation_probability_max[i]}%`;
+    });
+  } catch { /* 天氣抓不到就不顯示 */ }
 }
 
 function sessionCard(session) {
@@ -318,6 +352,7 @@ function sessionCard(session) {
       費用：${feeText(session)}${session.formatDesc ? `<br>賽制：${esc(session.formatDesc)}` : ""}
       ${session.note ? `<br>備註：${esc(session.note)}` : ""}
       <br>報名截止：${deadline.getMonth() + 1}/${deadline.getDate()} ${String(deadline.getHours()).padStart(2, "0")}:${String(deadline.getMinutes()).padStart(2, "0")}
+      <span class="weather-line" data-weather="${session.date}"></span>
     </div>
     <div class="progress ${remaining === 0 ? "full" : ""}"><div style="width:${pct}%"></div></div>
     <div class="count-line">正式 ${confirmed.length}／${session.capacity} 人
@@ -330,6 +365,7 @@ function sessionCard(session) {
       <button class="btn" data-act="ai-announce" data-id="${session.id}">✨ AI 公告</button>` : ""}
       <a class="btn" href="${googleCalUrl(session)}" target="_blank" rel="noopener">📅 加入 Google 行事曆</a>
       <button class="btn" data-act="ics" data-id="${session.id}">⬇️ 下載 ICS</button>
+      <a class="btn" target="_blank" rel="noopener" href="https://line.me/R/share?text=${encodeURIComponent(`🏐 排球臨打 ${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)} @${session.location} 缺額${remaining}名，報名：${location.origin}${location.pathname}`)}">💬 分享到 LINE</a>
       <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(session.location.includes("羅東高中") ? "羅東高中體育館 宜蘭縣羅東鎮公正路324號" : session.location)}">🧭 Google 導航</a>
       ${isAdmin() ? `
         <button class="btn ${session.status === "open" ? "" : "btn-teal"}" data-act="toggle-open" data-id="${session.id}">${session.status === "open" ? "🔒 關閉報名" : "🔓 開放報名"}</button>
@@ -361,6 +397,7 @@ function rosterHTML(session) {
       <div class="checks">
         <label><input type="checkbox" data-toggle="paid" data-id="${s.id}" ${priv.paid ? "checked" : ""}> 已繳費（${feeOf(session, s.gender)} 元）</label>
         <label><input type="checkbox" data-toggle="attended" data-id="${s.id}" ${priv.attended ? "checked" : ""}> 已到場</label>
+        <label><input type="checkbox" data-toggle="noShow" data-id="${s.id}" ${priv.noShow ? "checked" : ""}> 放鳥</label>
       </div>` : "";
     const actions = [];
     if (mine || isAdmin()) actions.push(`<button class="btn btn-small" data-act="edit-signup" data-id="${s.id}">編輯</button>`);
@@ -372,8 +409,18 @@ function rosterHTML(session) {
       ${mine ? `<span class="tag">我</span>` : ""}${adminBits}
     </li>`;
   };
+  const feeStats = (() => {
+    if (!isAdmin()) return "";
+    let due = 0, got = 0; const unpaid = [];
+    confirmed.forEach((s) => { const f = feeOf(session, s.gender); due += f;
+      if (privateOf(s.id)?.paid) got += f; else unpaid.push(s.name); });
+    return `<p class="muted">💰 應收 ${due} 元・已收 ${got} 元・未收 ${due - got} 元
+      ${unpaid.length ? `<button class="btn btn-small" id="copyUnpaidBtn" type="button">複製未繳名單</button>` : ""}</p>
+      <script>window.__unpaid=${JSON.stringify(unpaid)}</` + `script>`;
+  })();
   return `<div class="roster">
     <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${netLabel(session.netType)}</p>
+    ${feeStats}
     <h4>正式名單（${confirmed.length}／${session.capacity}）</h4>
     ${confirmed.length ? `<ol>${confirmed.map(row).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
     <h4>候補名單（${waitlist.length}）</h4>
@@ -382,6 +429,12 @@ function rosterHTML(session) {
 }
 function showRoster(session) {
   openModal("報名名單", rosterHTML(session));
+  $("#copyUnpaidBtn")?.addEventListener("click", async () => {
+    const names = window.__unpaid || [];
+    await navigator.clipboard.writeText(
+      `🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} 尚未繳費：${names.join("、")}，請記得繳費喔，謝謝！`);
+    toast("未繳名單已複製");
+  });
   $("#modalBody").querySelectorAll("[data-toggle]").forEach((cb) =>
     cb.addEventListener("change", async () => {
       try { await opTogglePrivate(cb.dataset.id, cb.dataset.toggle, cb.checked); }
@@ -579,9 +632,15 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "roster") showRoster(session);
     else if (act === "edit-session") sessionForm(session);
     else if (act === "toggle-open") {
+      const willOpen = session.status !== "open";
       const next = session.status === "open" ? "closed" : "open";
       await opSaveSession(sessionData(session, { status: next }), session.id);
       toast(next === "open" ? "已開放報名" : "已關閉報名");
+      if (willOpen && window.NOTIFY_ENDPOINT) {
+        fetch(window.NOTIFY_ENDPOINT, { method: "POST", mode: "no-cors",
+          headers: { "Content-Type": "text/plain" },
+          body: JSON.stringify({ type: "open-notify", sessionId: session.id }) }).catch(() => {});
+      }
       render();
     }
     else if (act === "export") exportCSV(session);
@@ -730,7 +789,23 @@ function openSubscribe() {
       <a class="btn" style="text-align:center;text-decoration:none" href="${webcal}">🍎 加入 Apple 行事曆</a>
       <button class="btn" id="copyIcsBtn" type="button">🔗 複製訂閱連結（Outlook 等）</button>
     </div>
-    <p class="muted">Google 同步可能延遲數小時；Apple 約每小時更新。</p>`);
+    <p class="muted">Google 同步可能延遲數小時；Apple 約每小時更新。</p>
+    <hr style="border:none;border-top:1px dashed #dbeafe;margin:14px 0">
+    <p class="muted">📧 新場次開放報名時寄 email 通知我：</p>
+    <div style="display:flex;gap:8px">
+      <input id="subEmail" type="email" placeholder="你的 email" style="flex:1;border:1px solid #dbeafe;border-radius:14px;padding:10px 12px;font-size:15px">
+      <button class="btn btn-primary" id="subEmailBtn" type="button">訂閱通知</button>
+    </div>`);
+  $("#subEmailBtn").addEventListener("click", async () => {
+    const email = $("#subEmail").value.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("請輸入正確的 email"); return; }
+    try {
+      const { F, db } = fb;
+      await F.setDoc(F.doc(db, "subscribers", email), { email, createdAt: F.serverTimestamp() });
+      toast("訂閱成功，開放報名時會寄信通知你");
+      closeModal();
+    } catch (e) { toast("訂閱失敗：" + e.message); }
+  });
   $("#copyIcsBtn").addEventListener("click", async () => {
     await navigator.clipboard.writeText(icsUrl);
     toast("訂閱連結已複製");
