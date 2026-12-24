@@ -371,7 +371,7 @@ function sessionCard(session) {
       <button class="btn" data-act="ai-announce" data-id="${session.id}">✨ AI 公告</button>` : ""}
       <a class="btn" href="${googleCalUrl(session)}" target="_blank" rel="noopener">📅 加入 Google 行事曆</a>
       <button class="btn" data-act="ics" data-id="${session.id}">⬇️ 下載 ICS</button>
-      <a class="btn" target="_blank" rel="noopener" href="https://line.me/R/share?text=${encodeURIComponent(`🏐 排球臨打 ${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)} @${session.location} 缺額${remaining}名，報名：${location.origin}${location.pathname}`)}">💬 分享到 LINE</a>
+      <button class="btn" data-act="share-line" data-id="${session.id}">💬 分享到 LINE</button>
       <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(session.location.includes("羅東高中") ? "羅東高中體育館 宜蘭縣羅東鎮公正路324號" : session.location)}">🧭 Google 導航</a>
       ${isAdmin() ? `
         <button class="btn ${session.status === "open" ? "" : "btn-teal"}" data-act="toggle-open" data-id="${session.id}">${session.status === "open" ? "🔒 關閉報名" : "🔓 開放報名"}</button>
@@ -673,6 +673,12 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "signin-sheet") exportSigninSheet(session);
     else if (act === "ai-announce") aiAnnounce(session);
     else if (act === "teams") openTeams(session);
+    else if (act === "share-line") {
+      const { confirmed } = roster(session);
+      const remaining = Math.max(0, session.capacity - confirmed.length);
+      const text = `🏐 排球臨打 ${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)} @${session.location} 缺額${remaining}名，報名：${location.origin}${location.pathname}`;
+      window.open("https://line.me/R/share?text=" + encodeURIComponent(text), "_blank");
+    }
     else if (act === "pay-report") openPayReport(id);
     else if (act === "ics") downloadICS(session);
     else if (act === "announce") {
