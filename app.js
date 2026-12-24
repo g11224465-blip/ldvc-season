@@ -330,6 +330,7 @@ function sessionCard(session) {
       <button class="btn" data-act="ai-announce" data-id="${session.id}">AI 公告</button>` : ""}
       <a class="btn" href="${googleCalUrl(session)}" target="_blank" rel="noopener">加入 Google 行事曆</a>
       <button class="btn" data-act="ics" data-id="${session.id}">下載 ICS</button>
+      <a class="btn" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(session.location.includes("羅東高中") ? "羅東高中體育館 宜蘭縣羅東鎮公正路324號" : session.location)}">Google 導航</a>
       ${isAdmin() ? `
         <button class="btn ${session.status === "open" ? "" : "btn-teal"}" data-act="toggle-open" data-id="${session.id}">${session.status === "open" ? "關閉報名" : "開放報名"}</button>
         <button class="btn" data-act="manual" data-id="${session.id}">手動加人</button>
