@@ -97,7 +97,7 @@ function handleAi_(data) {
   var count = Number(props.getProperty(countKey) || 0);
   if (count >= 200) return json_({ error: '今日 AI 使用次數已達上限' });
 
-  var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=' + key;
+  var url = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=' + key;
   var res = UrlFetchApp.fetch(url, {
     method: 'post',
     contentType: 'application/json',
