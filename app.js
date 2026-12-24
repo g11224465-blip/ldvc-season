@@ -809,15 +809,28 @@ function renderMySignups() {
 function openTeams(session) {
   const { confirmed } = roster(session);
   if (!confirmed.length) { toast("尚無正式名單"); return; }
+  const n0 = confirmed.length;
+  const preset = n0 <= 15 ? "15" : "18";
   openModal("分隊工具", `
-    <p class="muted">依性別與程度均衡隨機分隊（正式 ${confirmed.length} 人）</p>
-    <div style="display:flex;gap:8px;align-items:center;margin:10px 0">
-      <label>隊數 <select id="teamCount">${[2,3,4].map((n) => `<option ${n === 3 ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <p class="muted">依性別與程度均衡隨機分隊（正式 ${n0} 人）</p>
+    <div style="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap">
+      <label>賽制 <select id="teamPreset">
+        <option value="18" ${preset === "18" ? "selected" : ""}>18人3隊循環賽</option>
+        <option value="15" ${preset === "15" ? "selected" : ""}>15人制（3隊×5人）</option>
+        <option value="custom">自訂隊數</option>
+      </select></label>
+      <label id="teamCountWrap" hidden>隊數 <select id="teamCount">${[2,3,4].map((n) => `<option ${n === 3 ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <button class="btn btn-primary" id="teamGo" type="button">🎲 抽籤分隊</button>
     </div>
     <div id="teamResult"></div>`);
+  $("#teamPreset").addEventListener("change", (e) => {
+    $("#teamCountWrap").hidden = e.target.value !== "custom";
+    draw();
+  });
   const draw = () => {
-    const n = Number($("#teamCount").value);
+    const mode = $("#teamPreset").value;
+    const n = mode === "custom" ? Number($("#teamCount").value) : 3;
+    const perTeam = mode === "15" ? 5 : mode === "18" ? 6 : Math.ceil(n0 / n);
     const score = { "進階": 3, "中階": 2, "初學": 1 };
     const pool = [...confirmed].sort(() =>
       Math.random() - 0.5).sort((a, b) =>
@@ -831,16 +844,18 @@ function openTeams(session) {
     });
     const order = [];
     for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) order.push(`${i + 1}隊 vs ${j + 1}隊`);
+    const modeLabel = mode === "15" ? "15人制" : mode === "18" ? "18人3隊循環賽" : `${n}隊分組`;
     const text = teams.map((t, i) =>
       `【${i + 1}隊】${t.map((s) => s.name).join("、")}`).join("\n") +
       `\n對戰順序：${order.join(" → ")}`;
     $("#teamResult").innerHTML =
+      `<p class="muted">${modeLabel}・每隊 ${perTeam} 人${n0 > n * perTeam ? `（多 ${n0 - n * perTeam} 人輪替）` : ""}</p>` +
       teams.map((t, i) => `<h4>${i + 1}隊（${t.length}人）</h4><p>${t.map((s) =>
         `${esc(s.name)}<span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>`).join(" ")}</p>`).join("") +
       `<p class="muted">對戰順序：${order.join(" → ")}</p>
        <div class="form-actions"><button class="btn btn-teal" id="teamCopy" type="button">複製分隊結果</button></div>`;
     $("#teamCopy").addEventListener("click", async () => {
-      await navigator.clipboard.writeText(`🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} 分隊\n${text}`);
+      await navigator.clipboard.writeText(`🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} ${modeLabel}分隊\n${text}`);
       toast("分隊結果已複製");
     });
   };
