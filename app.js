@@ -857,7 +857,34 @@ function renderMySignups() {
 function seasonMembers() {
   try { return JSON.parse(localStorage.getItem("ldvc-season-members") || "[]"); } catch { return []; }
 }
-function saveSeasonMembers(list) { localStorage.setItem("ldvc-season-members", JSON.stringify(list)); }
+function saveSeasonMembers(list) {
+  localStorage.setItem("ldvc-season-members", JSON.stringify(list));
+  if (fb && state.isAdmin) {
+    const { F, db } = fb;
+    F.setDoc(F.doc(db, "season_members", "roster"), { members: list, updatedAt: F.serverTimestamp() }, { merge: true })
+      .catch(() => toast("季費名冊雲端同步失敗，已存本機"));
+  }
+}
+async function loadSeasonCloud(sessionId) {
+  if (!fb || !state.isAdmin) return null;
+  try {
+    const { F, db } = fb;
+    const snap = await F.getDoc(F.doc(db, "season_members", "roster"));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    if (Array.isArray(d.members)) localStorage.setItem("ldvc-season-members", JSON.stringify(d.members));
+    const checked = (d.checked && d.checked[sessionId]) || null;
+    return checked;
+  } catch { return null; }
+}
+function saveCheckedCloud(sessionId, checkedSet) {
+  localStorage.setItem("ldvc-season-checked-" + sessionId, JSON.stringify([...checkedSet]));
+  if (fb && state.isAdmin) {
+    const { F, db } = fb;
+    F.setDoc(F.doc(db, "season_members", "roster"),
+      { checked: { [sessionId]: [...checkedSet] }, updatedAt: F.serverTimestamp() }, { merge: true }).catch(() => {});
+  }
+}
 function parseNames(text) {
   return text.split(/[\n,、;；]/).map((s) => s
     .replace(/^\s*\d+\s*[.、)）:：-]\s*/, "")
@@ -894,7 +921,7 @@ function openTeams(session) {
         <button class="btn" id="seasonImport" type="button">匯入名冊並勾選出席</button>
         <button class="btn" id="seasonClear" type="button">清除名冊</button>
       </div>
-      <p class="muted">名冊存在這台裝置；匯入時性別／程度套用到這批新成員，已在名冊者只勾選出席。</p>
+      <p class="muted">名冊雲端同步（管理員跨裝置共用）；匯入時性別／程度套用到這批新成員，已在名冊者只勾選出席。</p>
     </details>
     <div style="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap">
       <label>賽制 <select id="teamPreset">
@@ -910,7 +937,7 @@ function openTeams(session) {
     <div id="teamResult"></div>`);
     document.querySelectorAll("[data-season]").forEach((cb) => cb.addEventListener("change", () => {
       if (cb.checked) checked.add(cb.dataset.season); else checked.delete(cb.dataset.season);
-      localStorage.setItem("ldvc-season-checked-" + session.id, JSON.stringify([...checked]));
+      saveCheckedCloud(session.id, checked);
       render();
     }));
     $("#seasonImport").addEventListener("click", () => {
@@ -923,7 +950,7 @@ function openTeams(session) {
         checked.add(name);
       });
       saveSeasonMembers(list);
-      localStorage.setItem("ldvc-season-checked-" + session.id, JSON.stringify([...checked]));
+      saveCheckedCloud(session.id, checked);
       toast(`已匯入 ${names.length} 人並勾選出席`);
       render();
     });
@@ -976,6 +1003,10 @@ function openTeams(session) {
     draw();
   };
   render();
+  loadSeasonCloud(session.id).then((cloudChecked) => {
+    if (cloudChecked) { checked.clear(); cloudChecked.forEach((n) => checked.add(n)); }
+    if (document.querySelector("#seasonList")) render();
+  });
 }
 
 function openPayReport(signupId) {

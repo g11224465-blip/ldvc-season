@@ -76,6 +76,11 @@ service cloud.firestore {
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
 
+    // 季費固定成員名冊：只有管理者可讀寫（雲端同步）。
+    match /season_members/{docId} {
+      allow read, write: if isAdmin();
+    }
+
     // 私人名單：聯絡方式/備註/繳費/到場，只有本人與管理者可讀。
     match /signups_private/{signupId} {
       allow read: if isAdmin()
