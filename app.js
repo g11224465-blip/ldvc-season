@@ -23,6 +23,7 @@ const state = {
   seasonProfileLoaded: false,
   seasonProfilesAdmin: [], // 管理員專用：已登記登入信箱的成員 profiles
   seasonTabPublic: null, // 季費頁籤是否公開可見（settings/season_tab）；null=載入中，先不顯示頁籤避免關閉時閃現
+  dropinTabPublic: null, // 臨打頁籤是否公開可見（settings/dropin_tab）；null=載入中，先不顯示頁籤避免關閉時閃現
   view: location.hash === "#season" ? "season" : "dropin",
 };
 
@@ -146,11 +147,15 @@ async function initFirebase() {
     loadSeasonProfile();
   });
 
-  // 季費頁籤公開開關：公開讀、管理員寫（settings/season_tab）；文件不存在＝預設公開。
+  // 頁籤公開開關：公開讀、管理員寫（settings/season_tab、settings/dropin_tab）；文件不存在＝預設公開。
   F.onSnapshot(F.doc(db, "settings", "season_tab"), (snap) => {
     state.seasonTabPublic = !snap.exists() || snap.data().visible !== false;
     renderSeasonView();
   }, () => { state.seasonTabPublic = true; renderSeasonView(); });
+  F.onSnapshot(F.doc(db, "settings", "dropin_tab"), (snap) => {
+    state.dropinTabPublic = !snap.exists() || snap.data().visible !== false;
+    renderSeasonView();
+  }, () => { state.dropinTabPublic = true; renderSeasonView(); });
 
   // 只訂閱近兩週起的場次與其名單，避免歷史資料累積後每次開頁讀取量暴增（免費額度保護）。
   const cutoff = new Date(Date.now() - 14 * 86400000);
@@ -197,6 +202,7 @@ function subscribeSignups() {
 
 /* ---------- 寫入操作（示範／正式共用介面） ---------- */
 async function opSignup(session, { name, gender, level, contact, note }, manualUid = null) {
+  if (!canSeeDropinTab()) throw new Error("臨打報名目前未開放");
   const uid = manualUid || state.user.uid;
   const id = `${session.id}_${uid}`;
   if (DEMO) {
@@ -910,6 +916,30 @@ async function opToggleSeasonTab() {
   renderSeasonView();
   return next;
 }
+function canSeeDropinTab() {
+  // 管理員永遠看得到；其他人要等開關狀態載入且為公開才看得到（載入中先隱藏，避免關閉時閃現）。
+  if (isAdmin()) return true;
+  if (DEMO) return localStorage.getItem("ldvc-dropin-tab-visible") !== "0";
+  return state.dropinTabPublic === true;
+}
+function dropinTabIsPublic() {
+  return DEMO ? localStorage.getItem("ldvc-dropin-tab-visible") !== "0" : state.dropinTabPublic !== false;
+}
+async function opToggleDropinTab() {
+  if (!isAdmin()) throw new Error("只有管理員可以切換臨打頁籤可見性");
+  const next = !dropinTabIsPublic();
+  if (DEMO) {
+    localStorage.setItem("ldvc-dropin-tab-visible", next ? "1" : "0");
+    renderSeasonView();
+    return next;
+  }
+  const { F, db } = fb;
+  await F.setDoc(F.doc(db, "settings", "dropin_tab"),
+    { visible: next, updatedAt: F.serverTimestamp(), updatedBy: state.user.email }, { merge: true });
+  state.dropinTabPublic = next; // onSnapshot 也會同步，先即時反映
+  renderSeasonView();
+  return next;
+}
 async function loadSeasonProfile() {
   if (DEMO || !fb || !state.user || state.user.isAnonymous || !state.user.email) {
     state.seasonProfile = null; state.seasonProfileLoaded = true; renderSeasonView(); return;
@@ -966,11 +996,22 @@ async function opSeasonCancel(attendance) {
   const { F, db } = fb;
   await F.deleteDoc(F.doc(db, "season_attendance", attendance.id));
 }
+function tabKnownClosed(which) {
+  // 開關狀態已確定為關閉（載入中不算，renderSeasonView 先隱藏內容、保留意圖）。
+  if (isAdmin()) return false;
+  if (DEMO) return which === "season" ? !canSeeSeasonTab() : !canSeeDropinTab();
+  return which === "season" ? state.seasonTabPublic === false : state.dropinTabPublic === false;
+}
+function resolveView(view) {
+  // 目標頁關閉時導到另一頁（若公開）；兩頁都關閉回 "none" 顯示提示。載入中保留意圖。
+  if (view === "season" && tabKnownClosed("season"))
+    return tabKnownClosed("dropin") ? "none" : "dropin";
+  if (view === "dropin" && tabKnownClosed("dropin"))
+    return tabKnownClosed("season") ? "none" : "season";
+  return view;
+}
 function setView(view) {
-  // 關閉時非管理員開 #season 直接導回臨打頁；開關載入中先保留意圖，renderSeasonView 會先隱藏內容。
-  if (view === "season" && !isAdmin() && !DEMO && state.seasonTabPublic === false) view = "dropin";
-  if (view === "season" && DEMO && !canSeeSeasonTab()) view = "dropin";
-  state.view = view === "season" ? "season" : "dropin";
+  state.view = resolveView(view === "season" ? "season" : "dropin");
   const hash = state.view === "season" ? "#season" : "#dropin";
   if (location.hash !== hash) history.replaceState(null, "", hash);
   renderSeasonView();
@@ -1003,24 +1044,72 @@ function seasonSessionCard(session) {
     </div>
   </article>`;
 }
+function renderTabSwitchAdmin() {
+  // 兩個頁籤開關並列在管理員專區（頁籤列上方），任一頁、任一開關狀態都找得到。
+  const box = $("#tabSwitchAdmin");
+  if (!box) return;
+  if (!isAdmin()) { box.hidden = true; box.innerHTML = ""; return; }
+  const row = (label, isPublic, id) => `
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0">
+      <span>${label}：<strong>${isPublic ? "公開（所有人看得到）" : "關閉（只有管理員看得到）"}</strong></span>
+      <button class="btn ${isPublic ? "btn-danger" : "btn-primary"}" id="${id}" type="button">${isPublic ? "🔒 關閉（僅管理員可見）" : "🔓 開啟（公開）"}</button>
+    </div>`;
+  box.hidden = false;
+  box.innerHTML = `<h2>管理員：頁籤開關</h2>
+    ${row("🏐 臨打報名頁籤", dropinTabIsPublic(), "dropinTabToggle")}
+    ${row("👥 季費會員報名頁籤", seasonTabIsPublic(), "seasonTabToggle")}
+    <p class="muted">開關狀態存在雲端，所有裝置一致。${DEMO ? "示範模式只存這台裝置。" : ""}</p>`;
+  const bind = (id, op, name) => $("#" + id)?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const nowPublic = await op();
+      toast(nowPublic ? `${name}頁籤已開啟，所有人看得到` : `${name}頁籤已關閉，只有管理員看得到`);
+    } catch (err) { toast("切換失敗：" + err.message); e.currentTarget.disabled = false; }
+  });
+  bind("dropinTabToggle", opToggleDropinTab, "臨打");
+  bind("seasonTabToggle", opToggleSeasonTab, "季費");
+}
 function renderSeasonView() {
   const seasonView = $("#seasonView"), dropinView = $("#dropinView");
   if (!seasonView || !dropinView) return;
+  renderTabSwitchAdmin();
   const canSee = canSeeSeasonTab();
+  const canSeeDropin = canSeeDropinTab();
   const seasonTab = $("#seasonTab");
   if (seasonTab) {
     seasonTab.hidden = !canSee;
     seasonTab.textContent = isAdmin() && !seasonTabIsPublic() ? "👥 季費會員報名（僅管理員可見）" : "👥 季費會員報名";
   }
-  if (!canSee && state.view === "season" && (DEMO || state.seasonTabPublic === false)) {
-    state.view = "dropin";
-    if (location.hash === "#season") history.replaceState(null, "", "#dropin");
+  const dropinTab = $("#dropinTab");
+  if (dropinTab) {
+    dropinTab.hidden = !canSeeDropin;
+    dropinTab.textContent = isAdmin() && !dropinTabIsPublic() ? "🏐 臨打報名（僅管理員可見）" : "🏐 臨打報名";
+  }
+  // 目前頁被關閉（或開關剛載入確定關閉）時導到看得到的頁；兩頁都關閉顯示提示。
+  const resolved = resolveView(state.view === "season" ? "season" : "dropin");
+  if (resolved !== state.view) {
+    state.view = resolved;
+    const hash = resolved === "season" ? "#season" : "#dropin";
+    if (location.hash !== hash) history.replaceState(null, "", hash);
   }
   const isSeason = state.view === "season" && canSee;
+  const isDropin = state.view === "dropin" && canSeeDropin;
   seasonView.hidden = !isSeason;
-  dropinView.hidden = isSeason;
+  dropinView.hidden = !isDropin;
   seasonTab?.classList.toggle("active", isSeason);
-  $("#dropinTab")?.classList.toggle("active", !isSeason);
+  dropinTab?.classList.toggle("active", isDropin);
+  const noPage = $("#noPageView");
+  if (noPage) {
+    const loading = !isAdmin() && !DEMO &&
+      ((state.view === "season" && state.seasonTabPublic === null) ||
+       (state.view === "dropin" && state.dropinTabPublic === null) ||
+       (state.view === "none" && (state.seasonTabPublic === null || state.dropinTabPublic === null)));
+    noPage.hidden = isSeason || isDropin;
+    if (!noPage.hidden)
+      noPage.innerHTML = loading
+        ? `<h2>載入中…</h2><p class="muted">正在確認報名頁面狀態。</p>`
+        : `<h2>目前沒有開放的報名頁面</h2><p class="muted">報名頁面暫時關閉，請稍後再來，或聯絡管理員。</p>`;
+  }
   if (!isSeason) return;
 
   const identity = $("#seasonIdentity");
@@ -1052,17 +1141,9 @@ function renderSeasonView() {
 
   const adminBox = $("#seasonAdmin");
   const editingSeasonEmail = document.activeElement?.dataset?.seasonEmail !== undefined;
-  const toggleHtml = `<h2>管理員：季費頁籤開關</h2>
-      <p class="muted">目前狀態：<strong>${seasonTabIsPublic() ? "公開（所有人看得到季費會員報名頁籤）" : "關閉（只有管理員看得到，其他人看不到頁籤）"}</strong>。開關狀態存在雲端，所有裝置一致。</p>
-      <div class="session-actions"><button class="btn ${seasonTabIsPublic() ? "btn-danger" : "btn-primary"}" id="seasonTabToggle" type="button">${seasonTabIsPublic() ? "🔒 關閉季費頁籤（僅管理員可見）" : "🔓 開啟季費頁籤（公開）"}</button></div>
+  const toggleHtml = `<p class="muted">臨打／季費頁籤開關在頁面上方「管理員：頁籤開關」專區。</p>
       <hr style="border:none;border-top:1px dashed #dbeafe;margin:14px 0">`;
-  const bindToggle = () => $("#seasonTabToggle")?.addEventListener("click", async (e) => {
-    e.currentTarget.disabled = true;
-    try {
-      const nowPublic = await opToggleSeasonTab();
-      toast(nowPublic ? "季費頁籤已開啟，所有人看得到" : "季費頁籤已關閉，只有管理員看得到");
-    } catch (err) { toast("切換失敗：" + err.message); e.currentTarget.disabled = false; }
-  });
+  const bindToggle = () => {};
   if (isAdmin() && DEMO) {
     adminBox.hidden = false;
     adminBox.innerHTML = toggleHtml + `<p class="muted">示範模式：開關只存這台裝置；正式版存雲端。</p>`;

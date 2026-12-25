@@ -36,8 +36,10 @@
 
   <section id="adminBanner" class="banner admin-banner" hidden></section>
 
+  <section id="tabSwitchAdmin" class="card season-card" hidden></section>
+
   <nav class="view-tabs" aria-label="報名頁面切換">
-    <button id="dropinTab" class="btn view-tab active" type="button">🏐 臨打報名</button>
+    <button id="dropinTab" class="btn view-tab active" type="button" hidden>🏐 臨打報名</button>
     <button id="seasonTab" class="btn view-tab" type="button" hidden>👥 季費會員報名</button>
   </nav>
 
@@ -62,7 +64,11 @@
     <p id="seasonEmptyState" class="empty" hidden>目前沒有開放季費出席報名的場次。</p>
   </section>
 
-  <div id="dropinView">
+  <section id="noPageView" class="card season-card" aria-live="polite">
+    <h2>載入中…</h2><p class="muted">正在確認報名頁面狀態。</p>
+  </section>
+
+  <div id="dropinView" hidden>
   <section class="howto card">
     <h3>報名說明</h3>
     <ul>
@@ -113,7 +119,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js?v=5"></script>
-<script type="module" src="app.js?v=44"></script>
+<script type="module" src="app.js?v=45"></script>
   <button id="aiChatBtn" class="ai-fab" type="button">🏐 AI 小幫手</button>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");</script>
 </body>
