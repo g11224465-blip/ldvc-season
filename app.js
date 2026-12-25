@@ -659,7 +659,59 @@ function exportCSV(session) {
   a.download = `臨打名單-${session.date}-${netLabel(session.netType)}.csv`;
   a.click(); URL.revokeObjectURL(a.href);
 }
-
+function crc32(bytes) {
+  let table = crc32.table;
+  if (!table) {
+    table = crc32.table = [];
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c >>> 0;
+    }
+  }
+  let crc = 0xffffffff;
+  for (const b of bytes) crc = table[(crc ^ b) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function zipStore(files) {
+  const enc = new TextEncoder();
+  const chunks = [], central = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const nameBytes = enc.encode(name);
+    const data = enc.encode(text);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true);
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    chunks.push(new Uint8Array(local.buffer), nameBytes, data);
+    const cen = new DataView(new ArrayBuffer(46));
+    cen.setUint32(0, 0x02014b50, true);
+    cen.setUint16(4, 20, true); cen.setUint16(6, 20, true);
+    cen.setUint16(8, 0x0800, true);
+    cen.setUint32(16, crc, true);
+    cen.setUint32(20, data.length, true);
+    cen.setUint32(24, data.length, true);
+    cen.setUint16(28, nameBytes.length, true);
+    cen.setUint32(42, offset, true);
+    central.push(new Uint8Array(cen.buffer), nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const cenSize = central.reduce((a, c) => a + c.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, cenSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...chunks, ...central, new Uint8Array(end.buffer)],
+    { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+}
 function exportSigninSheet(session) {
   const { confirmed, waitlist } = roster(session);
   const list = [...confirmed, ...waitlist];
@@ -668,51 +720,51 @@ function exportSigninSheet(session) {
   const weekday = "日一二三四五六"[new Date(y, m - 1, d).getDay()];
   const place = session.location.includes("羅東高中")
     ? `${session.location}(宜蘭縣羅東鎮公正路324號)` : session.location;
-  const rowHtml = (i) => {
-    const s = list[i];
-    let name = "";
-    if (s) {
-      name = s.gender === "female" ? `<b>${esc(s.name)}</b>` : esc(s.name);
-      if (i >= confirmed.length) name += "（候補）";
+  const xe = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const run = (text, size, bold) =>
+    `<w:r><w:rPr><w:rFonts w:ascii="DFKai-SB" w:eastAsia="標楷體" w:hAnsi="DFKai-SB"/><w:sz w:val="${size}"/>${bold ? "<w:b/>" : ""}</w:rPr><w:t xml:space="preserve">${xe(text)}</w:t></w:r>`;
+  const para = (text, size, opts = {}) =>
+    `<w:p><w:pPr>${opts.center ? '<w:jc w:val="center"/>' : ""}<w:spacing w:after="40"/></w:pPr>${run(text, size, opts.bold)}</w:p>`;
+  const cell = (text, width, opts = {}) =>
+    `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/>${opts.span ? `<w:gridSpan w:val="${opts.span}"/>` : ""}<w:vAlign w:val="center"/></w:tcPr>` +
+    `<w:p><w:pPr>${opts.center ? '<w:jc w:val="center"/>' : ""}</w:pPr>${text ? run(text, 28, opts.bold) : ""}</w:p></w:tc>`;
+  const widths = [450, 1900, 2250, 880, 880, 880, 880, 880];
+  const tableXml = (from, to) => {
+    let rows = `<w:tr>${cell("", widths[0], { center: true })}${cell("姓　　名", widths[1], { center: true })}${cell("簽　　名", widths[2], { center: true })}${cell("備　註", widths[3] * 5, { center: true, span: 5 })}</w:tr>`;
+    for (let i = from; i < to; i++) {
+      const s = list[i];
+      let name = s ? s.name + (i >= confirmed.length ? "（候補）" : "") : "";
+      rows += `<w:tr><w:trPr><w:trHeight w:val="560" w:hRule="atLeast"/></w:trPr>` +
+        cell(String(i + 1), widths[0], { center: true }) +
+        cell(name, widths[1], { bold: !!(s && s.gender === "female") }) +
+        cell("", widths[2]) + cell("", widths[3]).repeat(5) + `</w:tr>`;
     }
-    return `<tr><td class="no">${i + 1}</td><td class="name">${name}</td><td class="sign"></td>${"<td class=\"note\"></td>".repeat(5)}</tr>`;
+    return `<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>` +
+      ["top", "left", "bottom", "right", "insideH", "insideV"]
+        .map((b) => `<w:${b} w:val="single" w:sz="8" w:space="0" w:color="000000"/>`).join("") +
+      `</w:tblBorders></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>${rows}</w:tbl>`;
   };
-  const tableHtml = (from, to) => `<table>
-<tr><th class="no"></th><th class="name">姓　　名</th><th class="sign">簽　　名</th><th class="note" colspan="5">備　註</th></tr>
-${Array.from({ length: to - from }, (_, k) => rowHtml(from + k)).join("")}
-</table>`;
-  const html = `<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word">
-<head><meta charset="utf-8"><title>簽到表</title>
-<style>
-  @page { size: A4; margin: 1.27cm 1.27cm 0.5cm 1.27cm; }
-  body { font-family: "標楷體", "DFKai-SB", serif; font-size: 14pt; }
-  h1 { text-align: center; font-size: 26pt; margin: 0; font-weight: normal; }
-  h2 { text-align: center; font-size: 26pt; margin: 0 0 10pt; font-weight: normal; }
-  p { margin: 2pt 0; font-size: 14pt; }
-  table { border-collapse: collapse; width: 100%; margin-top: 6pt; }
-  td, th { border: 1pt solid #000; padding: 3pt 6pt; height: 20pt; font-size: 14pt; }
-  th { font-weight: normal; text-align: center; }
-  .no { width: 5%; text-align: center; }
-  .name { width: 21%; }
-  .sign { width: 25%; }
-  .note { width: 9.8%; }
-  .page-break { page-break-before: always; }
-</style></head><body>
-<h1>羅東鎮體育會排球委員會</h1>
-<h2>${y}基層排球推廣計畫</h2>
-<p>日　　期：${y}年　${m}月 ${d}日（星期${weekday}）${session.netType === "female" ? "A" : "B"}</p>
-<p>地　　點：${esc(place)}</p>
-<p>簽到表：</p>
-${tableHtml(0, Math.min(14, totalRows))}
-${totalRows > 14 ? `<div class="page-break"></div>${tableHtml(14, totalRows)}` : ""}
-</body></html>`;
-  const blob = new Blob(["\ufeff" + html], { type: "application/msword" });
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+    para("羅東鎮體育會排球委員會", 52, { center: true }) +
+    para(`${y}基層排球推廣計畫`, 52, { center: true }) +
+    para(`日　　期：${y}年　${m}月 ${d}日（星期${weekday}）${session.netType === "female" ? "A" : "B"}`, 28) +
+    para(`地　　點：${place}`, 28) +
+    para("簽到表：", 28) +
+    tableXml(0, Math.min(14, totalRows)) +
+    (totalRows > 14 ? `<w:p><w:r><w:br w:type="page"/></w:r></w:p>` + tableXml(14, totalRows) : "") +
+    `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="360" w:left="720"/></w:sectPr>` +
+    `</w:body></w:document>`;
+  const blob = zipStore([
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ["word/document.xml", documentXml],
+  ]);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `簽到表-${session.date}-${netLabel(session.netType)}.doc`;
+  a.download = `簽到表-${session.date}-${session.netType === "female" ? "A" : "B"}.docx`;
   a.click();
-  URL.revokeObjectURL(a.href);
-  toast("簽到表已匯出");
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
 async function handleAction(act, id, sessionCtx = null) {
