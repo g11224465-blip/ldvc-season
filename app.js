@@ -715,7 +715,8 @@ async function handleAction(act, id, sessionCtx = null) {
       const { confirmed } = roster(session);
       const remaining = Math.max(0, session.capacity - confirmed.length);
       const text = `🏐 排球臨打 ${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)} @${session.location} 缺額${remaining}名，報名：${location.origin}${location.pathname}`;
-      if (navigator.share) {
+      const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+      if (isMobile && navigator.share) {
         navigator.share({ title: "排球臨打報名", text }).catch(() => {});
       } else {
         window.open("https://line.me/R/share?text=" + encodeURIComponent(text), "_blank");
