@@ -854,13 +854,48 @@ function renderMySignups() {
 }
 
 
+function seasonMembers() {
+  try { return JSON.parse(localStorage.getItem("ldvc-season-members") || "[]"); } catch { return []; }
+}
+function saveSeasonMembers(list) { localStorage.setItem("ldvc-season-members", JSON.stringify(list)); }
+function parseNames(text) {
+  return text.split(/[\n,、;；]/).map((s) => s
+    .replace(/^\s*\d+\s*[.、)）:：-]\s*/, "")
+    .replace(/[+＋]\s*\d+\s*$/, "")
+    .replace(/\(.*?\)|（.*?）/g, "")
+    .trim()).filter((s) => s && s.length <= 20);
+}
+
 function openTeams(session) {
   const { confirmed } = roster(session);
-  if (!confirmed.length) { toast("尚無正式名單"); return; }
-  const n0 = confirmed.length;
-  const preset = n0 <= 12 ? "12" : n0 <= 15 ? "15" : "18";
-  openModal("分隊工具", `
-    <p class="muted">依性別與程度均衡隨機分隊（正式 ${n0} 人）</p>
+  let round = 0;
+  const checked = new Set(JSON.parse(localStorage.getItem("ldvc-season-checked-" + session.id) || "[]"));
+  const poolOf = () => {
+    const names = new Set(confirmed.map((s) => s.name));
+    const extra = seasonMembers().filter((m) => checked.has(m.name) && !names.has(m.name));
+    return [...confirmed, ...extra];
+  };
+  const render = () => {
+    const pool = poolOf();
+    const n0 = pool.length;
+    const preset = n0 <= 12 ? "12" : n0 <= 15 ? "15" : "18";
+    const members = seasonMembers();
+    openModal("分隊工具", `
+    <p class="muted">依性別與程度均衡隨機分隊（臨打正式 ${confirmed.length} 人＋季費出席 ${n0 - confirmed.length} 人＝${n0} 人）</p>
+    <details ${members.length ? "" : "open"} style="margin:8px 0">
+      <summary>👥 季費固定成員（${members.length} 人，勾選本週出席）</summary>
+      <div id="seasonList" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
+        ${members.map((m) => `<label class="tag" style="cursor:pointer"><input type="checkbox" data-season="${esc(m.name)}" ${checked.has(m.name) ? "checked" : ""}> ${esc(m.name)}（${m.gender === "female" ? "女" : "男"}・${esc(m.level || "中階")}）</label>`).join("") || '<span class="muted">尚無名冊，先在下方貼上匯入</span>'}
+      </div>
+      <textarea id="seasonPaste" rows="4" style="width:100%" placeholder="貼上 LINE 出席名單，一行一人（編號、+1 會自動去除）"></textarea>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <select id="seasonGender"><option value="male">男</option><option value="female">女</option></select>
+        <select id="seasonLevel"><option>初學</option><option selected>中階</option><option>進階</option></select>
+        <button class="btn" id="seasonImport" type="button">匯入名冊並勾選出席</button>
+        <button class="btn" id="seasonClear" type="button">清除名冊</button>
+      </div>
+      <p class="muted">名冊存在這台裝置；匯入時性別／程度套用到這批新成員，已在名冊者只勾選出席。</p>
+    </details>
     <div style="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap">
       <label>賽制 <select id="teamPreset">
         <option value="18" ${preset === "18" ? "selected" : ""}>18人3隊循環賽</option>
@@ -870,46 +905,77 @@ function openTeams(session) {
       </select></label>
       <label id="teamCountWrap" hidden>隊數 <select id="teamCount">${[2,3,4].map((n) => `<option ${n === 3 ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <button class="btn btn-primary" id="teamGo" type="button">🎲 抽籤分隊</button>
+      <button class="btn btn-teal" id="teamRedraw" type="button">🔁 重新抽籤</button>
     </div>
     <div id="teamResult"></div>`);
-  $("#teamPreset").addEventListener("change", (e) => {
-    $("#teamCountWrap").hidden = e.target.value !== "custom";
+    document.querySelectorAll("[data-season]").forEach((cb) => cb.addEventListener("change", () => {
+      if (cb.checked) checked.add(cb.dataset.season); else checked.delete(cb.dataset.season);
+      localStorage.setItem("ldvc-season-checked-" + session.id, JSON.stringify([...checked]));
+      render();
+    }));
+    $("#seasonImport").addEventListener("click", () => {
+      const names = parseNames($("#seasonPaste").value);
+      if (!names.length) { toast("沒有可匯入的姓名"); return; }
+      const list = seasonMembers();
+      names.forEach((name) => {
+        if (!list.some((m) => m.name === name))
+          list.push({ name, gender: $("#seasonGender").value, level: $("#seasonLevel").value });
+        checked.add(name);
+      });
+      saveSeasonMembers(list);
+      localStorage.setItem("ldvc-season-checked-" + session.id, JSON.stringify([...checked]));
+      toast(`已匯入 ${names.length} 人並勾選出席`);
+      render();
+    });
+    $("#seasonClear").addEventListener("click", () => {
+      if (!confirm("清除季費成員名冊？")) return;
+      saveSeasonMembers([]); checked.clear(); render();
+    });
+    $("#teamPreset").addEventListener("change", (e) => {
+      $("#teamCountWrap").hidden = e.target.value !== "custom";
+      draw();
+    });
+    const draw = () => {
+      round += 1;
+      const poolNow = poolOf(); const total = poolNow.length;
+      if (!total) { $("#teamResult").innerHTML = '<p class="muted">尚無名單</p>'; return; }
+      const mode = $("#teamPreset").value;
+      const n = mode === "custom" ? Number($("#teamCount").value) : mode === "12" ? 2 : 3;
+      const perTeam = mode === "15" ? 5 : mode === "18" || mode === "12" ? 6 : Math.ceil(total / n);
+      const score = { "進階": 3, "中階": 2, "初學": 1 };
+      const pool = [...poolNow].sort(() => Math.random() - 0.5).sort((a, b) =>
+        (score[b.level] || 2) - (score[a.level] || 2) ||
+        (a.gender === b.gender ? 0 : a.gender === "female" ? -1 : 1));
+      const teams = Array.from({ length: n }, () => []);
+      pool.forEach((s, i) => {
+        const r = Math.floor(i / n);
+        teams[r % 2 === 0 ? i % n : n - 1 - (i % n)].push(s);
+      });
+      const order = [];
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) order.push(`${i + 1}隊 vs ${j + 1}隊`);
+      const modeLabel = mode === "15" ? "15人制" : mode === "18" ? "18人3隊循環賽" : mode === "12" ? "12人分兩隊" : `${n}隊分組`;
+      const text = teams.map((t, i) => `【${i + 1}隊】${t.map((s) => s.name).join("、")}`).join("\n") +
+        `\n對戰順序：${order.join(" → ")}`;
+      $("#teamResult").innerHTML =
+        `<p class="muted">第 ${round} 輪・${modeLabel}・每隊 ${perTeam} 人${total > n * perTeam ? `（多 ${total - n * perTeam} 人輪替）` : ""}</p>` +
+        teams.map((t, i) => `<h4>${i + 1}隊（${t.length}人）</h4><p>${t.map((s) =>
+          `${esc(s.name)}<span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>`).join(" ")}</p>`).join("") +
+        `<p class="muted">對戰順序：${order.join(" → ")}</p>
+         <div class="form-actions">
+           <button class="btn btn-primary" id="teamRedraw2" type="button">🔁 重新抽籤（下一輪）</button>
+           <button class="btn btn-teal" id="teamCopy" type="button">複製分隊結果</button>
+         </div>`;
+      $("#teamRedraw2").addEventListener("click", draw);
+      $("#teamCopy").addEventListener("click", async () => {
+        await navigator.clipboard.writeText(`🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} ${modeLabel}分隊（第 ${round} 輪）\n${text}`);
+        toast("分隊結果已複製");
+      });
+    };
+    $("#teamGo").addEventListener("click", draw);
+    $("#teamRedraw").addEventListener("click", draw);
     draw();
-  });
-  const draw = () => {
-    const mode = $("#teamPreset").value;
-    const n = mode === "custom" ? Number($("#teamCount").value) : mode === "12" ? 2 : 3;
-    const perTeam = mode === "15" ? 5 : mode === "18" || mode === "12" ? 6 : Math.ceil(n0 / n);
-    const score = { "進階": 3, "中階": 2, "初學": 1 };
-    const pool = [...confirmed].sort(() =>
-      Math.random() - 0.5).sort((a, b) =>
-      (score[b.level] || 2) - (score[a.level] || 2) ||
-      (a.gender === b.gender ? 0 : a.gender === "female" ? -1 : 1));
-    const teams = Array.from({ length: n }, () => []);
-    pool.forEach((s, i) => {
-      const round = Math.floor(i / n);
-      const idx = round % 2 === 0 ? i % n : n - 1 - (i % n);
-      teams[idx].push(s);
-    });
-    const order = [];
-    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) order.push(`${i + 1}隊 vs ${j + 1}隊`);
-    const modeLabel = mode === "15" ? "15人制" : mode === "18" ? "18人3隊循環賽" : mode === "12" ? "12人分兩隊" : `${n}隊分組`;
-    const text = teams.map((t, i) =>
-      `【${i + 1}隊】${t.map((s) => s.name).join("、")}`).join("\n") +
-      `\n對戰順序：${order.join(" → ")}`;
-    $("#teamResult").innerHTML =
-      `<p class="muted">${modeLabel}・每隊 ${perTeam} 人${n0 > n * perTeam ? `（多 ${n0 - n * perTeam} 人輪替）` : ""}</p>` +
-      teams.map((t, i) => `<h4>${i + 1}隊（${t.length}人）</h4><p>${t.map((s) =>
-        `${esc(s.name)}<span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>`).join(" ")}</p>`).join("") +
-      `<p class="muted">對戰順序：${order.join(" → ")}</p>
-       <div class="form-actions"><button class="btn btn-teal" id="teamCopy" type="button">複製分隊結果</button></div>`;
-    $("#teamCopy").addEventListener("click", async () => {
-      await navigator.clipboard.writeText(`🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} ${modeLabel}分隊\n${text}`);
-      toast("分隊結果已複製");
-    });
   };
-  $("#teamGo").addEventListener("click", draw);
-  draw();
+  render();
 }
 
 function openPayReport(signupId) {
