@@ -859,14 +859,14 @@ function seasonMembers() {
 }
 function saveSeasonMembers(list) {
   localStorage.setItem("ldvc-season-members", JSON.stringify(list));
-  if (fb && state.isAdmin) {
+  if (fb && isAdmin()) {
     const { F, db } = fb;
     F.setDoc(F.doc(db, "season_members", "roster"), { members: list, updatedAt: F.serverTimestamp() }, { merge: true })
       .catch(() => toast("季費名冊雲端同步失敗，已存本機"));
   }
 }
 async function loadSeasonCloud(sessionId) {
-  if (!fb || !state.isAdmin) return null;
+  if (!fb || !isAdmin()) return null;
   try {
     const { F, db } = fb;
     const snap = await F.getDoc(F.doc(db, "season_members", "roster"));
@@ -879,7 +879,7 @@ async function loadSeasonCloud(sessionId) {
 }
 function saveCheckedCloud(sessionId, checkedSet) {
   localStorage.setItem("ldvc-season-checked-" + sessionId, JSON.stringify([...checkedSet]));
-  if (fb && state.isAdmin) {
+  if (fb && isAdmin()) {
     const { F, db } = fb;
     F.setDoc(F.doc(db, "season_members", "roster"),
       { checked: { [sessionId]: [...checkedSet] }, updatedAt: F.serverTimestamp() }, { merge: true }).catch(() => {});
