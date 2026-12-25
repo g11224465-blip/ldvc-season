@@ -149,6 +149,16 @@ service cloud.firestore {
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
 
+    // 網站設定（如季費頁籤公開開關 settings/season_tab）：所有人可讀可見性，只有管理者可寫。
+    match /settings/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['visible','updatedAt','updatedBy'])
+        && request.resource.data.visible is bool
+        && str(request.resource.data.updatedBy, 120);
+      allow delete: if isAdmin();
+    }
+
     // 開放報名 email 訂閱：任何人可訂閱自己的信箱，只有管理者可讀清單。
     match /subscribers/{email} {
       allow read: if isAdmin();

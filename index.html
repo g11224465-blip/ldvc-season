@@ -38,7 +38,7 @@
 
   <nav class="view-tabs" aria-label="報名頁面切換">
     <button id="dropinTab" class="btn view-tab active" type="button">🏐 臨打報名</button>
-    <button id="seasonTab" class="btn view-tab" type="button">👥 季費會員報名</button>
+    <button id="seasonTab" class="btn view-tab" type="button" hidden>👥 季費會員報名</button>
   </nav>
 
   <section id="seasonView" hidden>
@@ -113,7 +113,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js?v=5"></script>
-<script type="module" src="app.js?v=43"></script>
+<script type="module" src="app.js?v=44"></script>
   <button id="aiChatBtn" class="ai-fab" type="button">🏐 AI 小幫手</button>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");</script>
 </body>

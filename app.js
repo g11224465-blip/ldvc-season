@@ -22,6 +22,7 @@ const state = {
   seasonProfile: null,   // 登入信箱對照到的季費成員 {name,gender,level,email}
   seasonProfileLoaded: false,
   seasonProfilesAdmin: [], // 管理員專用：已登記登入信箱的成員 profiles
+  seasonTabPublic: null, // 季費頁籤是否公開可見（settings/season_tab）；null=載入中，先不顯示頁籤避免關閉時閃現
   view: location.hash === "#season" ? "season" : "dropin",
 };
 
@@ -144,6 +145,12 @@ async function initFirebase() {
     render();
     loadSeasonProfile();
   });
+
+  // 季費頁籤公開開關：公開讀、管理員寫（settings/season_tab）；文件不存在＝預設公開。
+  F.onSnapshot(F.doc(db, "settings", "season_tab"), (snap) => {
+    state.seasonTabPublic = !snap.exists() || snap.data().visible !== false;
+    renderSeasonView();
+  }, () => { state.seasonTabPublic = true; renderSeasonView(); });
 
   // 只訂閱近兩週起的場次與其名單，避免歷史資料累積後每次開頁讀取量暴增（免費額度保護）。
   const cutoff = new Date(Date.now() - 14 * 86400000);
@@ -879,6 +886,30 @@ function mySeasonAttendance(sessionId) {
   if (!state.user) return null;
   return state.seasonAttendance.find((a) => a.sessionId === sessionId && a.uid === state.user.uid) || null;
 }
+function canSeeSeasonTab() {
+  // 管理員永遠看得到；其他人要等開關狀態載入且為公開才看得到（載入中先隱藏，避免關閉時閃現）。
+  if (isAdmin()) return true;
+  if (DEMO) return localStorage.getItem("ldvc-season-tab-visible") !== "0";
+  return state.seasonTabPublic === true;
+}
+function seasonTabIsPublic() {
+  return DEMO ? localStorage.getItem("ldvc-season-tab-visible") !== "0" : state.seasonTabPublic !== false;
+}
+async function opToggleSeasonTab() {
+  if (!isAdmin()) throw new Error("只有管理員可以切換季費頁籤可見性");
+  const next = !seasonTabIsPublic();
+  if (DEMO) {
+    localStorage.setItem("ldvc-season-tab-visible", next ? "1" : "0");
+    renderSeasonView();
+    return next;
+  }
+  const { F, db } = fb;
+  await F.setDoc(F.doc(db, "settings", "season_tab"),
+    { visible: next, updatedAt: F.serverTimestamp(), updatedBy: state.user.email }, { merge: true });
+  state.seasonTabPublic = next; // onSnapshot 也會同步，先即時反映
+  renderSeasonView();
+  return next;
+}
 async function loadSeasonProfile() {
   if (DEMO || !fb || !state.user || state.user.isAnonymous || !state.user.email) {
     state.seasonProfile = null; state.seasonProfileLoaded = true; renderSeasonView(); return;
@@ -908,6 +939,7 @@ async function loadSeasonAdminData() {
   renderSeasonView();
 }
 async function opSeasonAttend(session) {
+  if (!canSeeSeasonTab()) throw new Error("季費會員報名目前未開放");
   if (!state.seasonProfile) throw new Error("你的登入信箱不在季費名冊，無法報名季費出席");
   if (!state.user.emailVerified) throw new Error("請先完成信箱驗證，再報名季費出席");
   if (!signupOpen(session)) throw new Error("這場尚未開放或已截止");
@@ -935,6 +967,9 @@ async function opSeasonCancel(attendance) {
   await F.deleteDoc(F.doc(db, "season_attendance", attendance.id));
 }
 function setView(view) {
+  // 關閉時非管理員開 #season 直接導回臨打頁；開關載入中先保留意圖，renderSeasonView 會先隱藏內容。
+  if (view === "season" && !isAdmin() && !DEMO && state.seasonTabPublic === false) view = "dropin";
+  if (view === "season" && DEMO && !canSeeSeasonTab()) view = "dropin";
   state.view = view === "season" ? "season" : "dropin";
   const hash = state.view === "season" ? "#season" : "#dropin";
   if (location.hash !== hash) history.replaceState(null, "", hash);
@@ -971,10 +1006,20 @@ function seasonSessionCard(session) {
 function renderSeasonView() {
   const seasonView = $("#seasonView"), dropinView = $("#dropinView");
   if (!seasonView || !dropinView) return;
-  const isSeason = state.view === "season";
+  const canSee = canSeeSeasonTab();
+  const seasonTab = $("#seasonTab");
+  if (seasonTab) {
+    seasonTab.hidden = !canSee;
+    seasonTab.textContent = isAdmin() && !seasonTabIsPublic() ? "👥 季費會員報名（僅管理員可見）" : "👥 季費會員報名";
+  }
+  if (!canSee && state.view === "season" && (DEMO || state.seasonTabPublic === false)) {
+    state.view = "dropin";
+    if (location.hash === "#season") history.replaceState(null, "", "#dropin");
+  }
+  const isSeason = state.view === "season" && canSee;
   seasonView.hidden = !isSeason;
   dropinView.hidden = isSeason;
-  $("#seasonTab")?.classList.toggle("active", isSeason);
+  seasonTab?.classList.toggle("active", isSeason);
   $("#dropinTab")?.classList.toggle("active", !isSeason);
   if (!isSeason) return;
 
@@ -1007,20 +1052,36 @@ function renderSeasonView() {
 
   const adminBox = $("#seasonAdmin");
   const editingSeasonEmail = document.activeElement?.dataset?.seasonEmail !== undefined;
-  if (isAdmin() && !DEMO && editingSeasonEmail) {
+  const toggleHtml = `<h2>管理員：季費頁籤開關</h2>
+      <p class="muted">目前狀態：<strong>${seasonTabIsPublic() ? "公開（所有人看得到季費會員報名頁籤）" : "關閉（只有管理員看得到，其他人看不到頁籤）"}</strong>。開關狀態存在雲端，所有裝置一致。</p>
+      <div class="session-actions"><button class="btn ${seasonTabIsPublic() ? "btn-danger" : "btn-primary"}" id="seasonTabToggle" type="button">${seasonTabIsPublic() ? "🔒 關閉季費頁籤（僅管理員可見）" : "🔓 開啟季費頁籤（公開）"}</button></div>
+      <hr style="border:none;border-top:1px dashed #dbeafe;margin:14px 0">`;
+  const bindToggle = () => $("#seasonTabToggle")?.addEventListener("click", async (e) => {
+    e.currentTarget.disabled = true;
+    try {
+      const nowPublic = await opToggleSeasonTab();
+      toast(nowPublic ? "季費頁籤已開啟，所有人看得到" : "季費頁籤已關閉，只有管理員看得到");
+    } catch (err) { toast("切換失敗：" + err.message); e.currentTarget.disabled = false; }
+  });
+  if (isAdmin() && DEMO) {
     adminBox.hidden = false;
-  } else if (isAdmin() && !DEMO) {
+    adminBox.innerHTML = toggleHtml + `<p class="muted">示範模式：開關只存這台裝置；正式版存雲端。</p>`;
+    bindToggle();
+  } else if (isAdmin() && editingSeasonEmail) {
+    adminBox.hidden = false;
+  } else if (isAdmin()) {
     const members = seasonMembers();
     const emailByName = {};
     state.seasonProfilesAdmin.forEach((pr) => { emailByName[pr.name] = pr.email || pr.id; });
     adminBox.hidden = false;
-    adminBox.innerHTML = `<h2>管理員：季費名冊登入信箱</h2>
+    adminBox.innerHTML = toggleHtml + `<h2>管理員：季費名冊登入信箱</h2>
       <p class="muted">替每位季費成員填他登入網站用的信箱，會員登入後就會自動認人。名冊成員請先在分隊工具匯入；信箱只供管理員與本人對照，不公開顯示。</p>
       ${members.length ? members.map((m, i) => `<div class="season-admin-row">
         <strong>${esc(m.name)}（${m.gender === "female" ? "女" : "男"}・${esc(m.level || "中階")}）</strong>
         <input type="email" data-season-email="${i}" value="${esc(m.email || emailByName[m.name] || "")}" placeholder="會員登入信箱">
       </div>`).join("") : `<p class="muted">尚無季費名冊，請先到任一場次的分隊工具貼上名單匯入。</p>`}
       ${members.length ? `<div class="session-actions"><button class="btn btn-primary" id="seasonSaveEmails" type="button">儲存登入信箱</button></div>` : ""}`;
+    bindToggle();
     $("#seasonSaveEmails")?.addEventListener("click", saveSeasonEmails);
   } else {
     adminBox.hidden = true;
