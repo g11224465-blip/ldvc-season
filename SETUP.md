@@ -72,16 +72,3 @@ Firebase Spark 免費方案：Firestore 每日讀寫額度對臨打報名綽綽�
 
 安全設計：Apps Script 寄信前會先向 Firestore 查證該筆報名真的存在、同一筆只寄一次、每日上限 50 封，收件人固定為管理員信箱，所以網址公開也無法拿來亂寄信。
 
-## Facebook 登入（選用）
-
-網頁已內建 Facebook 登入按鈕，但要先在 Meta 和 Firebase 兩邊設定，球友才能用：
-
-1. 到 https://developers.facebook.com 用你的 Facebook 帳號登入，「我的應用程式」>「建立應用程式」，類型選「消費者」，名稱例如 `ldvc-season`。
-2. 在應用程式主控台新增產品「Facebook 登入」，平台選「網站」，網站網址填 `https://g11224465-blip.github.io/ldvc-season/`。
-3. 「Facebook 登入 > 設定」的「有效的 OAuth 重新導向 URI」填 `https://ldvc-season.firebaseapp.com/__/auth/handler`，儲存。
-4. 「設定 > 基本資料」記下「應用程式編號」和「應用程式密鑰」；同時填「應用程式網域」`g11224465-blip.github.io` 和「隱私政策網址」（必填才能切換為上線模式，可用報名頁網址或另建一頁說明）。
-5. Firebase 主控台「安全性 > Authentication > 登入方法」，啟用 **Facebook**，貼上應用程式編號和密鑰，儲存。
-6. 回 Meta 應用程式主控台，把上方模式從「開發中」切換為「上線」；未上線時只有你和測試人員能登入。
-7. 測試：無痕視窗開報名頁，用 Facebook 登入一次，確認成功且「我的報名」可管理。
-
-注意：同一個信箱若先用 Google 註冊，之後用 Facebook 登入會提示改用原本方式，這是 Firebase 的帳號保護機制。
