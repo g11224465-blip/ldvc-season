@@ -1,7 +1,7 @@
 {
-  "name": "排球臨打報名",
-  "short_name": "排球臨打",
-  "description": "羅東排委會臨打報名",
+  "name": "羅東排委會季租活動",
+  "short_name": "羅東排委會",
+  "description": "羅東排委會季租活動：臨打報名與季費會員出席",
   "start_url": "/ldvc-season/",
   "scope": "/ldvc-season/",
   "display": "standalone",
@@ -26,13 +26,5 @@
   "dir": "ltr",
   "categories": [
     "sports"
-  ],
-  "screenshots": [
-    {
-      "src": "screenshot.png",
-      "sizes": "1080x1920",
-      "type": "image/png",
-      "form_factor": "narrow"
-    }
   ]
 }
