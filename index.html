@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>羅東排委會季租活動</title>
-<meta name="description" content="羅東排委會季租活動：臨打報名、季費會員出席與名單查詢">
-<link rel="stylesheet" href="styles.css?v=13">
+<meta name="description" content="羅東排委會季租活動：臨打報名、季費會員報名與名單查詢">
+<link rel="stylesheet" href="styles.css?v=14">
   <link rel="manifest" href="manifest.json?v=2">
   <meta name="theme-color" content="#facc15">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -45,23 +45,25 @@
 
   <section id="seasonView" hidden>
     <section class="howto card">
-      <h3>季費會員出席報名</h3>
+      <h3>季費會員報名</h3>
       <ul>
-        <li>請用管理員登記在季費名冊的信箱登入（Google 或信箱密碼），系統會自動對照名冊認人。</li>
-        <li>認證成功後，一鍵報名當週出席或取消；不在名冊、或登入信箱未登記者，無法報名季費出席。</li>
-        <li>公開名單只顯示姓名與性別；出席名單會自動併入管理員的分隊工具。</li>
+        <li>每季開始時開放報名，額滿排候補，有人取消會依報名順序自動遞補。</li>
+        <li>不用註冊帳號也能報名；登入信箱（Google 或信箱密碼）後報名，換裝置也能管理自己的報名。</li>
+        <li>公開名單只顯示姓名與性別；聯絡方式只有管理者看得到。</li>
       </ul>
     </section>
-    <section id="seasonIdentity" class="card season-card" aria-live="polite"></section>
     <section id="seasonAdmin" class="card season-card" hidden></section>
     <section class="toolbar">
       <div>
-        <h2>季費出席場次</h2>
-        <p class="muted">選擇場次一鍵報名出席；取消請在截止前操作。</p>
+        <h2>季別報名</h2>
+        <p class="muted">選擇季別報名；取消請在截止前操作。</p>
       </div>
+      <span class="toolbar-actions">
+        <button id="newTermBtn" class="btn btn-primary" type="button" hidden>＋ 新增季別</button>
+      </span>
     </section>
-    <section id="seasonSessionList" class="session-list" aria-live="polite"></section>
-    <p id="seasonEmptyState" class="empty" hidden>目前沒有開放季費出席報名的場次。</p>
+    <section id="seasonTermList" class="session-list" aria-live="polite"></section>
+    <p id="seasonEmptyState" class="empty" hidden>目前沒有開放報名的季別。</p>
   </section>
 
   <section id="noPageView" class="card season-card" aria-live="polite">
@@ -78,6 +80,8 @@
       <li>費用於現場繳交，金額依場次公告。</li>
     </ul>
   </section>
+
+  <section id="announcementBox" class="card season-card" hidden></section>
 
   <section class="card calendar-card">
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 class="cal-title" style="margin:0">場次行事曆</h2><button id="subscribeBtn" class="btn" type="button">🔔 訂閱行事曆</button></div>
@@ -119,7 +123,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js?v=5"></script>
-<script type="module" src="app.js?v=48"></script>
+<script type="module" src="app.js?v=50"></script>
   <button id="aiChatBtn" class="ai-fab" type="button">🏐 AI 小幫手</button>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");</script>
 </body>

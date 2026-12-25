@@ -184,3 +184,6 @@ main h2, .toolbar h2{color:#fff}
 .season-admin-row{display:grid;grid-template-columns:1fr;gap:6px;padding:10px 0;border-bottom:1px dashed var(--line)}
 .season-admin-row input[type=email]{width:100%;border:1px solid #dbeafe;border-radius:12px;padding:10px 12px;font-size:15px;font-family:inherit}
 @media(min-width:640px){.season-admin-row{grid-template-columns:180px 1fr;align-items:center}}
+
+.attend-row select,.attend-row input[type=text]{border:1px solid #dbeafe;border-radius:12px;padding:8px 10px;font-size:15px;font-family:inherit}
+@media(min-width:640px){.attend-row{grid-template-columns:180px 1fr}}
