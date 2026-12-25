@@ -1129,14 +1129,38 @@ async function opBatchCreate(list) {
   });
   await batch.commit();
   return { created: fresh.length, skipped };
-}
-function batchSessionForm() {
+}function batchSessionForm() {
+  const selected = new Set();
+  let view = new Date(); view.setDate(1);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const dateStrOf = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const calHtml = () => {
+    const y = view.getFullYear(), m = view.getMonth();
+    const first = new Date(y, m, 1).getDay();
+    const days = new Date(y, m + 1, 0).getDate();
+    const today = dateStrOf(new Date());
+    let cells = "";
+    for (let i = 0; i < first; i++) cells += "<span></span>";
+    for (let d = 1; d <= days; d++) {
+      const ds = `${y}-${p2(m + 1)}-${p2(d)}`;
+      const sel = selected.has(ds);
+      cells += `<button type="button" data-batch-date="${ds}" style="padding:8px 0;border-radius:10px;border:1px solid #dbeafe;cursor:pointer;${sel ? "background:#2563eb;color:#fff;font-weight:700" : "background:#fff"}${ds < today ? ";opacity:.35" : ""}">${d}</button>`;
+    }
+    return `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0">
+      <button type="button" class="btn" id="batchPrev">‹ 上月</button>
+      <strong>${y} 年 ${m + 1} 月</strong>
+      <button type="button" class="btn" id="batchNext">下月 ›</button></div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center">
+      ${"日一二三四五六".split("").map((w) => `<span class="muted">${w}</span>`).join("")}${cells}</div>
+      <p class="muted">已選 ${selected.size} 天${selected.size ? "：" + [...selected].sort().map((s) => s.slice(5)).join("、") : "，點日期勾選"}</p>`;
+  };
   openModal("批次預建場次", `
-  <p class="muted">依每週固定時段一次建好多週場次，狀態先設為「尚未開放」，之後在場次卡點「開放報名」逐場開放。已存在的同日同時段場次會自動跳過。</p>
+  <p class="muted">在行事曆勾選要建立場次的日期（可跨月），狀態先設為「尚未開放」，之後逐場開放。已存在的同日同時段場次會自動跳過。</p>
   <form id="batchForm">
-    <div class="grid2">
-      <div class="field"><label>第一場日期</label><input type="date" name="startDate" required value="${nextSaturday()}"></div>
-      <div class="field"><label>建立週數</label><input type="number" name="weeks" required min="1" max="26" value="4"></div>
+    <div id="batchCal"></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">
+      <button type="button" class="btn" id="batchSat">快速選本月週六</button>
+      <button type="button" class="btn" id="batchClearDates">清除選擇</button>
     </div>
     <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="羅東高中體育館"></div>
     <div class="grid2">
@@ -1162,9 +1186,27 @@ function batchSessionForm() {
       <button type="submit" class="btn btn-primary">預建場次</button>
     </div>
   </form>`);
+  const renderCal = () => {
+    $("#batchCal").innerHTML = calHtml();
+    $("#batchPrev").addEventListener("click", () => { view.setMonth(view.getMonth() - 1); renderCal(); });
+    $("#batchNext").addEventListener("click", () => { view.setMonth(view.getMonth() + 1); renderCal(); });
+    document.querySelectorAll("[data-batch-date]").forEach((b) => b.addEventListener("click", () => {
+      selected.has(b.dataset.batchDate) ? selected.delete(b.dataset.batchDate) : selected.add(b.dataset.batchDate);
+      renderCal();
+    }));
+  };
+  renderCal();
+  $("#batchSat").addEventListener("click", () => {
+    const y = view.getFullYear(), m = view.getMonth();
+    for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++)
+      if (new Date(y, m, d).getDay() === 6) selected.add(`${y}-${p2(m + 1)}-${p2(d)}`);
+    renderCal();
+  });
+  $("#batchClearDates").addEventListener("click", () => { selected.clear(); renderCal(); });
   $("#modalBody [data-close]").addEventListener("click", closeModal);
   $("#batchForm").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!selected.size) { toast("請先在行事曆勾選日期"); return; }
     const fd = new FormData(e.target);
     const templates = [];
     if (fd.get("useFemale")) templates.push({ netType: "female", startTime: fd.get("fStart"), endTime: fd.get("fEnd"),
@@ -1173,18 +1215,14 @@ function batchSessionForm() {
       feeFemale: Number(fd.get("mFeeFemale")), feeMale: Number(fd.get("mFeeMale")) });
     if (!templates.length) { toast("至少勾選一種網別"); return; }
     const list = [];
-    const base = new Date(fd.get("startDate") + "T00:00:00");
-    const p2 = (n) => String(n).padStart(2, "0");
-    for (let w = 0; w < Number(fd.get("weeks")); w++) {
-      const d = new Date(base); d.setDate(d.getDate() + w * 7);
-      const dateStr = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+    [...selected].sort().forEach((dateStr) => {
       templates.forEach((t) => list.push({
         title: "", date: dateStr, ...t,
         location: fd.get("location").trim(), capacity: Number(fd.get("capacity")),
         formatDesc: fd.get("formatDesc").trim(), note: "", status: "draft",
         deadlineISO: new Date(dateStr + "T09:00:00").toISOString(),
       }));
-    }
+    });
     const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
     try {
       const r = await opBatchCreate(list);
