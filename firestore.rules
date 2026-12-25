@@ -139,7 +139,7 @@ service cloud.firestore {
         && (request.resource.data.email == ''
           || (request.auth.token.email != null
             && normEmail(request.resource.data.email) == normEmail(request.auth.token.email)))
-        && str(request.resource.data.payLast5, 5)
+        && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5))
         && request.resource.data.paid == false
         && request.resource.data.attended == false
         && request.resource.data.noShow == false
@@ -150,7 +150,7 @@ service cloud.firestore {
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','payLast5','updatedAt'])
           && str(request.resource.data.contact, 60)
           && str(request.resource.data.note, 200)
-          && str(request.resource.data.payLast5, 5));
+          && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5)));
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
