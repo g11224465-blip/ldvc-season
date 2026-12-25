@@ -1,0 +1,44 @@
+name: Deploy Firestore rules
+
+# firestore.rules 變更並 push 到 main 時，自動發布到 Firebase 專案 ldvc-season。
+# 也可在 GitHub Actions 頁面手動觸發（workflow_dispatch）。
+# 需要 repo Secret：FIREBASE_SERVICE_ACCOUNT
+#   = 服務帳戶 JSON 金鑰內容，服務帳戶只給 roles/firebaserules.admin。
+"on":
+  push:
+    branches: [main]
+    paths:
+      - "firestore.rules"
+      - "firebase.json"
+      - ".github/workflows/deploy-firestore-rules.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-firestore-rules
+  cancel-in-progress: false
+
+jobs:
+  deploy-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Firebase CLI
+        run: npm install -g firebase-tools
+
+      - name: Deploy Firestore rules
+        run: firebase deploy --only firestore:rules --project ldvc-season --non-interactive
