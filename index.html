@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>排球臨打報名</title>
 <meta name="description" content="排球臨打場次報名、候補與名單查詢">
-<link rel="stylesheet" href="styles.css?v=11">
+<link rel="stylesheet" href="styles.css?v=12">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#facc15">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -36,6 +36,33 @@
 
   <section id="adminBanner" class="banner admin-banner" hidden></section>
 
+  <nav class="view-tabs" aria-label="報名頁面切換">
+    <button id="dropinTab" class="btn view-tab active" type="button">🏐 臨打報名</button>
+    <button id="seasonTab" class="btn view-tab" type="button">👥 季費會員報名</button>
+  </nav>
+
+  <section id="seasonView" hidden>
+    <section class="howto card">
+      <h3>季費會員出席報名</h3>
+      <ul>
+        <li>請用管理員登記在季費名冊的信箱登入（Google 或信箱密碼），系統會自動對照名冊認人。</li>
+        <li>認證成功後，一鍵報名當週出席或取消；不在名冊、或登入信箱未登記者，無法報名季費出席。</li>
+        <li>公開名單只顯示姓名與性別；出席名單會自動併入管理員的分隊工具。</li>
+      </ul>
+    </section>
+    <section id="seasonIdentity" class="card season-card" aria-live="polite"></section>
+    <section id="seasonAdmin" class="card season-card" hidden></section>
+    <section class="toolbar">
+      <div>
+        <h2>季費出席場次</h2>
+        <p class="muted">選擇場次一鍵報名出席；取消請在截止前操作。</p>
+      </div>
+    </section>
+    <section id="seasonSessionList" class="session-list" aria-live="polite"></section>
+    <p id="seasonEmptyState" class="empty" hidden>目前沒有開放季費出席報名的場次。</p>
+  </section>
+
+  <div id="dropinView">
   <section class="howto card">
     <h3>報名說明</h3>
     <ul>
@@ -69,6 +96,7 @@
 
   <section id="sessionList" class="session-list" aria-live="polite"></section>
   <p id="emptyState" class="empty" hidden>目前沒有開放報名的場次。</p>
+  </div>
 
 </main>
 
@@ -85,7 +113,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js?v=5"></script>
-<script type="module" src="app.js?v=42"></script>
+<script type="module" src="app.js?v=43"></script>
   <button id="aiChatBtn" class="ai-fab" type="button">🏐 AI 小幫手</button>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");</script>
 </body>

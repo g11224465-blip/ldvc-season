@@ -18,6 +18,11 @@ const state = {
   demoAdmin: false,
   calMonth: null,        // 行事曆顯示月份（Date，當月 1 日）
   knownSignupIds: null,  // 已知的報名 id，用來偵測新報名
+  seasonAttendance: [],  // {id,sessionId,uid,name,gender,level}（公開只顯示姓名/性別）
+  seasonProfile: null,   // 登入信箱對照到的季費成員 {name,gender,level,email}
+  seasonProfileLoaded: false,
+  seasonProfilesAdmin: [], // 管理員專用：已登記登入信箱的成員 profiles
+  view: location.hash === "#season" ? "season" : "dropin",
 };
 
 function toast(msg) {
@@ -132,9 +137,12 @@ async function initFirebase() {
 
   A.onAuthStateChanged(fb.auth, async (user) => {
     if (!user) { await A.signInAnonymously(fb.auth); return; }
-    state.user = { uid: user.uid, email: user.email || "", isAnonymous: !!user.isAnonymous, isAdmin: ADMIN_EMAILS.includes(user.email || "") };
+    state.user = { uid: user.uid, email: user.email || "", emailVerified: !!user.emailVerified, isAnonymous: !!user.isAnonymous, isAdmin: ADMIN_EMAILS.includes(user.email || "") };
+    state.seasonProfile = null;
+    state.seasonProfileLoaded = false;
     subscribeSignups();
     render();
+    loadSeasonProfile();
   });
 
   // 只訂閱近兩週起的場次與其名單，避免歷史資料累積後每次開頁讀取量暴增（免費額度保護）。
@@ -150,7 +158,7 @@ async function initFirebase() {
     render();
   }, (e) => toast("讀取場次失敗：" + e.message));
 }
-let unsubPublic = null, unsubPrivate = null, subscribedKey = "";
+let unsubPublic = null, unsubPrivate = null, unsubSeason = null, subscribedKey = "";
 function subscribeSignups() {
   if (!fb) return;
   const { F, db } = fb;
@@ -160,7 +168,12 @@ function subscribeSignups() {
   subscribedKey = key;
   if (unsubPublic) unsubPublic();
   if (unsubPrivate) unsubPrivate();
-  if (!ids.length) { state.publicSignups = []; state.privateSignups = []; return; }
+  if (unsubSeason) unsubSeason();
+  if (!ids.length) { state.publicSignups = []; state.privateSignups = []; state.seasonAttendance = []; return; }
+  unsubSeason = F.onSnapshot(
+    F.query(F.collection(db, "season_attendance"), F.where("sessionId", "in", ids)),
+    (snap) => { state.seasonAttendance = snap.docs.map((d) => ({ id: d.id, ...d.data() })); render(); },
+    () => { /* 季費出席讀取失敗不影響臨打頁 */ });
   unsubPublic = F.onSnapshot(
     F.query(F.collection(db, "signups_public"), F.where("sessionId", "in", ids)),
     (snap) => { state.publicSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() })); render(); },
@@ -311,6 +324,7 @@ function render() {
   renderCalendar();
   fillWeather();
   renderMySignups();
+  renderSeasonView();
   checkNewSignups();
 }
 
@@ -855,6 +869,237 @@ function renderMySignups() {
 }
 
 
+/* ---------- 季費會員報名 ---------- */
+const normEmail = (e) => String(e || "").trim().toLowerCase();
+function seasonAttendanceOf(sessionId) {
+  return state.seasonAttendance.filter((a) => a.sessionId === sessionId)
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), "zh-Hant"));
+}
+function mySeasonAttendance(sessionId) {
+  if (!state.user) return null;
+  return state.seasonAttendance.find((a) => a.sessionId === sessionId && a.uid === state.user.uid) || null;
+}
+async function loadSeasonProfile() {
+  if (DEMO || !fb || !state.user || state.user.isAnonymous || !state.user.email) {
+    state.seasonProfile = null; state.seasonProfileLoaded = true; renderSeasonView(); return;
+  }
+  const email = normEmail(state.user.email);
+  try {
+    const { F, db } = fb;
+    const snap = await F.getDoc(F.doc(db, "season_member_profiles", email));
+    state.seasonProfile = snap.exists() ? { id: snap.id, ...snap.data() } : null;
+  } catch { state.seasonProfile = null; }
+  state.seasonProfileLoaded = true;
+  if (isAdmin()) loadSeasonAdminData();
+  renderSeasonView();
+}
+async function loadSeasonAdminData() {
+  if (DEMO || !fb || !isAdmin()) return;
+  try {
+    const { F, db } = fb;
+    const [rosterSnap, profileSnap] = await Promise.all([
+      F.getDoc(F.doc(db, "season_members", "roster")),
+      F.getDocs(F.collection(db, "season_member_profiles")),
+    ]);
+    if (rosterSnap.exists() && Array.isArray(rosterSnap.data().members))
+      localStorage.setItem("ldvc-season-members", JSON.stringify(rosterSnap.data().members));
+    state.seasonProfilesAdmin = profileSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  } catch { /* 管理員資料載入失敗時保留本機名冊 */ }
+  renderSeasonView();
+}
+async function opSeasonAttend(session) {
+  if (!state.seasonProfile) throw new Error("你的登入信箱不在季費名冊，無法報名季費出席");
+  if (!state.user.emailVerified) throw new Error("請先完成信箱驗證，再報名季費出席");
+  if (!signupOpen(session)) throw new Error("這場尚未開放或已截止");
+  const id = `${session.id}_${state.user.uid}`;
+  if (DEMO) {
+    if (!state.seasonAttendance.some((a) => a.id === id))
+      state.seasonAttendance.push({ id, sessionId: session.id, uid: state.user.uid,
+        name: state.seasonProfile.name, gender: state.seasonProfile.gender, level: state.seasonProfile.level || "中階" });
+    render(); return;
+  }
+  const { F, db } = fb;
+  await F.setDoc(F.doc(db, "season_attendance", id), {
+    sessionId: session.id, uid: state.user.uid,
+    name: state.seasonProfile.name, gender: state.seasonProfile.gender,
+    level: state.seasonProfile.level || "中階",
+    createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp(),
+  });
+}
+async function opSeasonCancel(attendance) {
+  if (DEMO) {
+    state.seasonAttendance = state.seasonAttendance.filter((a) => a.id !== attendance.id);
+    render(); return;
+  }
+  const { F, db } = fb;
+  await F.deleteDoc(F.doc(db, "season_attendance", attendance.id));
+}
+function setView(view) {
+  state.view = view === "season" ? "season" : "dropin";
+  const hash = state.view === "season" ? "#season" : "#dropin";
+  if (location.hash !== hash) history.replaceState(null, "", hash);
+  renderSeasonView();
+}
+function seasonSessionCard(session) {
+  const list = seasonAttendanceOf(session.id);
+  const mine = mySeasonAttendance(session.id);
+  const open = signupOpen(session);
+  const deadline = new Date(session.deadlineISO);
+  const statusBadge = session.status === "draft" ? `<span class="badge badge-draft">尚未開放</span>`
+    : open ? `<span class="badge badge-open">出席報名中</span>` : `<span class="badge badge-closed">已截止</span>`;
+  return `<article class="card session-card" id="season-session-${session.id}">
+    <div class="session-head">
+      <span class="session-date">${fmtDate(session.date)} ${session.startTime}–${session.endTime}</span>
+      <span class="badge badge-${session.netType}">${netLabel(session.netType)}</span>
+      ${statusBadge}
+      ${mine ? `<span class="tag">你已報名出席</span>` : ""}
+    </div>
+    <div class="session-meta">地點：${esc(session.location)}
+      <br>報名截止：${deadline.getMonth() + 1}/${deadline.getDate()} ${String(deadline.getHours()).padStart(2, "0")}:${String(deadline.getMinutes()).padStart(2, "0")}
+    </div>
+    <div class="count-line">季費出席 ${list.length} 人</div>
+    <div class="season-roster">${list.length ? list.map((a) =>
+      `<span class="tag ${a.gender === "female" ? "f" : "m"}">${esc(a.name)}（${a.gender === "female" ? "女" : "男"}）${isAdmin() ? ` <button class="btn btn-small btn-danger" data-season-remove="${esc(a.id)}" type="button">移除</button>` : ""}</span>`).join("")
+      : `<span class="muted">尚無人報名出席</span>`}</div>
+    <div class="session-actions">
+      ${open && state.seasonProfile && !mine ? `<button class="btn btn-primary" data-season-attend="${session.id}" type="button">✅ 我要出席</button>` : ""}
+      ${open && mine ? `<button class="btn btn-danger" data-season-cancel="${esc(mine.id)}" type="button">取消出席</button>` : ""}
+      ${open && !state.seasonProfile ? `<button class="btn" data-season-login type="button">${state.user && state.user.email ? "查看認證狀態" : "登入後報名出席"}</button>` : ""}
+    </div>
+  </article>`;
+}
+function renderSeasonView() {
+  const seasonView = $("#seasonView"), dropinView = $("#dropinView");
+  if (!seasonView || !dropinView) return;
+  const isSeason = state.view === "season";
+  seasonView.hidden = !isSeason;
+  dropinView.hidden = isSeason;
+  $("#seasonTab")?.classList.toggle("active", isSeason);
+  $("#dropinTab")?.classList.toggle("active", !isSeason);
+  if (!isSeason) return;
+
+  const identity = $("#seasonIdentity");
+  if (DEMO) {
+    identity.className = "card season-card season-identity-warn";
+    identity.innerHTML = `<h2>示範模式</h2><p class="muted">正式版登入後會以信箱對照季費名冊；示範模式不開放季費出席報名。</p>`;
+  } else if (!state.user || state.user.isAnonymous || !state.user.email) {
+    identity.className = "card season-card season-identity-warn";
+    identity.innerHTML = `<h2>請先登入</h2>
+      <p class="muted">季費出席需用管理員登記在名冊的信箱登入，系統才能確認你是季費會員。</p>
+      <div class="session-actions"><button class="btn btn-primary" data-season-login type="button">Google／信箱登入</button></div>`;
+  } else if (!state.seasonProfileLoaded) {
+    identity.className = "card season-card";
+    identity.innerHTML = `<h2>對照季費名冊中…</h2><p class="muted">登入信箱：${esc(state.user.email)}</p>`;
+  } else if (state.seasonProfile && !state.user.emailVerified) {
+    identity.className = "card season-card season-identity-warn";
+    identity.innerHTML = `<h2>已對照到名冊：${esc(state.seasonProfile.name)}</h2>
+      <p class="muted">登入信箱 ${esc(state.user.email)} 尚未驗證。為避免他人冒用信箱註冊，請先完成信箱驗證再報名出席。</p>
+      <div class="session-actions"><button class="btn btn-primary" id="seasonVerifyBtn" type="button">寄送驗證信</button></div>`;
+  } else if (state.seasonProfile) {
+    identity.className = "card season-card season-identity-ok";
+    identity.innerHTML = `<h2>✅ 季費會員：${esc(state.seasonProfile.name)}（${state.seasonProfile.gender === "female" ? "女" : "男"}）</h2>
+      <p class="muted">登入信箱 ${esc(state.user.email)} 已對照名冊，可直接報名下方場次出席。</p>`;
+  } else {
+    identity.className = "card season-card season-identity-warn";
+    identity.innerHTML = `<h2>查不到季費會員資格</h2>
+      <p class="muted">登入信箱 ${esc(state.user.email)} 不在季費名冊，或管理員尚未登記這個信箱，因此不能報名季費出席。請確認是否用錯信箱，或聯絡管理員登記你的登入信箱。</p>`;
+  }
+
+  const adminBox = $("#seasonAdmin");
+  const editingSeasonEmail = document.activeElement?.dataset?.seasonEmail !== undefined;
+  if (isAdmin() && !DEMO && editingSeasonEmail) {
+    adminBox.hidden = false;
+  } else if (isAdmin() && !DEMO) {
+    const members = seasonMembers();
+    const emailByName = {};
+    state.seasonProfilesAdmin.forEach((pr) => { emailByName[pr.name] = pr.email || pr.id; });
+    adminBox.hidden = false;
+    adminBox.innerHTML = `<h2>管理員：季費名冊登入信箱</h2>
+      <p class="muted">替每位季費成員填他登入網站用的信箱，會員登入後就會自動認人。名冊成員請先在分隊工具匯入；信箱只供管理員與本人對照，不公開顯示。</p>
+      ${members.length ? members.map((m, i) => `<div class="season-admin-row">
+        <strong>${esc(m.name)}（${m.gender === "female" ? "女" : "男"}・${esc(m.level || "中階")}）</strong>
+        <input type="email" data-season-email="${i}" value="${esc(m.email || emailByName[m.name] || "")}" placeholder="會員登入信箱">
+      </div>`).join("") : `<p class="muted">尚無季費名冊，請先到任一場次的分隊工具貼上名單匯入。</p>`}
+      ${members.length ? `<div class="session-actions"><button class="btn btn-primary" id="seasonSaveEmails" type="button">儲存登入信箱</button></div>` : ""}`;
+    $("#seasonSaveEmails")?.addEventListener("click", saveSeasonEmails);
+  } else {
+    adminBox.hidden = true;
+    adminBox.innerHTML = "";
+  }
+
+  const list = [...state.sessions]
+    .filter((s) => !isPast(s) && (s.status === "open" || isAdmin()))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
+  $("#seasonEmptyState").hidden = list.length > 0;
+  $("#seasonSessionList").innerHTML = list.map(seasonSessionCard).join("");
+
+  identity.querySelectorAll("[data-season-login]").forEach((b) => b.addEventListener("click", loginModal));
+  $("#seasonSessionList").querySelectorAll("[data-season-login]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (state.user && state.user.email) $("#seasonIdentity").scrollIntoView({ behavior: "smooth" });
+      else loginModal();
+    }));
+  $("#seasonVerifyBtn")?.addEventListener("click", async () => {
+    try {
+      await fb.A.sendEmailVerification(fb.auth.currentUser);
+      toast("驗證信已寄出，請到信箱點連結後重新登入");
+    } catch (e) { toast("寄送失敗：" + authErrorText(e)); }
+  });
+  $("#seasonSessionList").querySelectorAll("[data-season-attend]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const session = state.sessions.find((x) => x.id === b.dataset.seasonAttend);
+      b.disabled = true;
+      try { await opSeasonAttend(session); toast("已報名出席，分隊工具會自動帶入"); }
+      catch (e) { toast(e.message || "報名失敗"); b.disabled = false; }
+    }));
+  $("#seasonSessionList").querySelectorAll("[data-season-cancel]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      if (!confirm("確定取消這場季費出席？")) return;
+      const a = state.seasonAttendance.find((x) => x.id === b.dataset.seasonCancel);
+      try { await opSeasonCancel(a); toast("已取消出席"); }
+      catch (e) { toast("取消失敗：" + e.message); }
+    }));
+  $("#seasonSessionList").querySelectorAll("[data-season-remove]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const a = state.seasonAttendance.find((x) => x.id === b.dataset.seasonRemove);
+      if (!a || !confirm(`確定移除 ${a.name} 的季費出席？`)) return;
+      try { await opSeasonCancel(a); toast("已移除出席"); }
+      catch (e) { toast("移除失敗：" + e.message); }
+    }));
+}
+async function saveSeasonEmails() {
+  const members = seasonMembers();
+  const inputs = [...document.querySelectorAll("[data-season-email]")];
+  const seen = new Map();
+  for (const input of inputs) {
+    const email = normEmail(input.value);
+    const member = members[Number(input.dataset.seasonEmail)];
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { toast(`${member.name} 的信箱格式不正確`); return; }
+    if (email && seen.has(email)) { toast(`信箱 ${email} 重複登記給 ${seen.get(email)} 與 ${member.name}`); return; }
+    if (email) seen.set(email, member.name);
+    if (email) member.email = email; else delete member.email;
+  }
+  try {
+    const { F, db } = fb;
+    const batch = F.writeBatch(db);
+    const keep = new Set(members.filter((m) => m.email).map((m) => normEmail(m.email)));
+    state.seasonProfilesAdmin.forEach((pr) => {
+      if (!keep.has(normEmail(pr.email || pr.id))) batch.delete(F.doc(db, "season_member_profiles", pr.id));
+    });
+    members.filter((m) => m.email).forEach((m) => {
+      batch.set(F.doc(db, "season_member_profiles", normEmail(m.email)), {
+        name: m.name, gender: m.gender, level: m.level || "中階", email: normEmail(m.email),
+        updatedAt: F.serverTimestamp(),
+      });
+    });
+    await batch.commit();
+    saveSeasonMembers(members);
+    toast("季費名冊登入信箱已儲存");
+    await loadSeasonAdminData();
+    await loadSeasonProfile();
+  } catch (e) { toast("儲存失敗：" + e.message); }
+}
+
 function seasonMembers() {
   try { return JSON.parse(localStorage.getItem("ldvc-season-members") || "[]"); } catch { return []; }
 }
@@ -874,16 +1119,20 @@ async function loadSeasonCloud(sessionId) {
     if (!snap.exists()) return null;
     const d = snap.data();
     if (Array.isArray(d.members)) localStorage.setItem("ldvc-season-members", JSON.stringify(d.members));
-    const checked = (d.checked && d.checked[sessionId]) || null;
-    return checked;
+    return {
+      checked: (d.checked && d.checked[sessionId]) || null,
+      excluded: (d.excluded && d.excluded[sessionId]) || null,
+    };
   } catch { return null; }
 }
-function saveCheckedCloud(sessionId, checkedSet) {
+function saveCheckedCloud(sessionId, checkedSet, excludedSet = new Set()) {
   localStorage.setItem("ldvc-season-checked-" + sessionId, JSON.stringify([...checkedSet]));
+  localStorage.setItem("ldvc-season-excluded-" + sessionId, JSON.stringify([...excludedSet]));
   if (fb && isAdmin()) {
     const { F, db } = fb;
     F.setDoc(F.doc(db, "season_members", "roster"),
-      { checked: { [sessionId]: [...checkedSet] }, updatedAt: F.serverTimestamp() }, { merge: true }).catch(() => {});
+      { checked: { [sessionId]: [...checkedSet] }, excluded: { [sessionId]: [...excludedSet] },
+        updatedAt: F.serverTimestamp() }, { merge: true }).catch(() => {});
   }
 }
 function parseNames(text) {
@@ -898,9 +1147,19 @@ function openTeams(session) {
   const { confirmed } = roster(session);
   let round = 0;
   const checked = new Set(JSON.parse(localStorage.getItem("ldvc-season-checked-" + session.id) || "[]"));
+  const excluded = new Set(JSON.parse(localStorage.getItem("ldvc-season-excluded-" + session.id) || "[]"));
+  const autoAttendance = () => seasonAttendanceOf(session.id);
+  const autoNames = () => new Set(autoAttendance().map((a) => a.name));
+  const isSeasonChecked = (name) => !excluded.has(name) && (checked.has(name) || autoNames().has(name));
   const poolOf = () => {
     const names = new Set(confirmed.map((s) => s.name));
-    const extra = seasonMembers().filter((m) => checked.has(m.name) && !names.has(m.name));
+    const extra = [];
+    autoAttendance().forEach((a) => {
+      if (!names.has(a.name) && !excluded.has(a.name)) { extra.push(a); names.add(a.name); }
+    });
+    seasonMembers().forEach((m) => {
+      if (checked.has(m.name) && !excluded.has(m.name) && !names.has(m.name)) { extra.push(m); names.add(m.name); }
+    });
     return [...confirmed, ...extra];
   };
   const render = () => {
@@ -911,9 +1170,9 @@ function openTeams(session) {
     openModal("分隊工具", `
     <p class="muted">依性別與程度均衡隨機分隊（臨打正式 ${confirmed.length} 人＋季費出席 ${n0 - confirmed.length} 人＝${n0} 人）</p>
     <details ${members.length ? "" : "open"} style="margin:8px 0">
-      <summary>👥 季費固定成員（${members.length} 人，勾選本週出席）</summary>
+      <summary>👥 季費固定成員（${members.length} 人，線上報名自動勾選，也可手動調整）</summary>
       <div id="seasonList" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0">
-        ${members.map((m) => `<label class="tag" style="cursor:pointer"><input type="checkbox" data-season="${esc(m.name)}" ${checked.has(m.name) ? "checked" : ""}> ${esc(m.name)}（${m.gender === "female" ? "女" : "男"}・${esc(m.level || "中階")}）</label>`).join("") || '<span class="muted">尚無名冊，先在下方貼上匯入</span>'}
+        ${members.map((m) => `<label class="tag" style="cursor:pointer"><input type="checkbox" data-season="${esc(m.name)}" ${isSeasonChecked(m.name) ? "checked" : ""}> ${esc(m.name)}（${m.gender === "female" ? "女" : "男"}・${esc(m.level || "中階")}${autoNames().has(m.name) ? "・已線上報名" : ""}）</label>`).join("") || '<span class="muted">尚無名冊，先在下方貼上匯入</span>'}
       </div>
       <textarea id="seasonPaste" rows="4" style="width:100%" placeholder="貼上 LINE 出席名單，一行一人（編號、+1 會自動去除）"></textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
@@ -922,7 +1181,7 @@ function openTeams(session) {
         <button class="btn" id="seasonImport" type="button">匯入名冊並勾選出席</button>
         <button class="btn" id="seasonClear" type="button">清除名冊</button>
       </div>
-      <p class="muted">名冊雲端同步（管理員跨裝置共用）；匯入時性別／程度套用到這批新成員，已在名冊者只勾選出席。</p>
+      <p class="muted">季費會員在「季費會員報名」頁線上報名後會自動勾選併入分隊；下方貼上匯入與手動勾選保留作備援。名冊雲端同步（管理員跨裝置共用）。</p>
     </details>
     <div style="display:flex;gap:8px;align-items:center;margin:10px 0;flex-wrap:wrap">
       <label>賽制 <select id="teamPreset">
@@ -937,8 +1196,9 @@ function openTeams(session) {
     </div>
     <div id="teamResult"></div>`);
     document.querySelectorAll("[data-season]").forEach((cb) => cb.addEventListener("change", () => {
-      if (cb.checked) checked.add(cb.dataset.season); else checked.delete(cb.dataset.season);
-      saveCheckedCloud(session.id, checked);
+      if (cb.checked) { checked.add(cb.dataset.season); excluded.delete(cb.dataset.season); }
+      else { checked.delete(cb.dataset.season); excluded.add(cb.dataset.season); }
+      saveCheckedCloud(session.id, checked, excluded);
       render();
     }));
     $("#seasonImport").addEventListener("click", () => {
@@ -948,16 +1208,28 @@ function openTeams(session) {
       names.forEach((name) => {
         if (!list.some((m) => m.name === name))
           list.push({ name, gender: $("#seasonGender").value, level: $("#seasonLevel").value });
-        checked.add(name);
+        checked.add(name); excluded.delete(name);
       });
       saveSeasonMembers(list);
-      saveCheckedCloud(session.id, checked);
+      saveCheckedCloud(session.id, checked, excluded);
       toast(`已匯入 ${names.length} 人並勾選出席`);
       render();
     });
-    $("#seasonClear").addEventListener("click", () => {
-      if (!confirm("清除季費成員名冊？")) return;
-      saveSeasonMembers([]); checked.clear(); render();
+    $("#seasonClear").addEventListener("click", async () => {
+      if (!confirm("清除季費成員名冊？會員登入信箱對照也會一併清除。")) return;
+      saveSeasonMembers([]); checked.clear(); excluded.clear();
+      saveCheckedCloud(session.id, checked, excluded);
+      if (fb && isAdmin()) {
+        try {
+          const { F, db } = fb;
+          const snap = await F.getDocs(F.collection(db, "season_member_profiles"));
+          const batch = F.writeBatch(db);
+          snap.docs.forEach((d) => batch.delete(d.ref));
+          await batch.commit();
+          state.seasonProfilesAdmin = [];
+        } catch { toast("名冊已清除，但登入信箱對照清除失敗，請到季費頁確認"); }
+      }
+      render();
     });
     $("#teamPreset").addEventListener("change", (e) => {
       $("#teamCountWrap").hidden = e.target.value !== "custom";
@@ -1004,8 +1276,9 @@ function openTeams(session) {
     draw();
   };
   render();
-  loadSeasonCloud(session.id).then((cloudChecked) => {
-    if (cloudChecked) { checked.clear(); cloudChecked.forEach((n) => checked.add(n)); }
+  loadSeasonCloud(session.id).then((cloud) => {
+    if (cloud?.checked) { checked.clear(); cloud.checked.forEach((n) => checked.add(n)); }
+    if (cloud?.excluded) { excluded.clear(); cloud.excluded.forEach((n) => excluded.add(n)); }
     if (document.querySelector("#seasonList")) render();
   });
 }
@@ -1092,6 +1365,13 @@ function openSubscribe() {
   });
 }
 $("#subscribeBtn")?.addEventListener("click", openSubscribe);
+
+$("#dropinTab")?.addEventListener("click", () => setView("dropin"));
+$("#seasonTab")?.addEventListener("click", () => {
+  setView("season");
+  if (isAdmin()) loadSeasonAdminData();
+});
+window.addEventListener("hashchange", () => setView(location.hash === "#season" ? "season" : "dropin"));
 
 $("#adminBtn").addEventListener("click", async () => {
   if (DEMO) { state.demoAdmin = !state.demoAdmin; render(); toast(state.demoAdmin ? "已進入示範管理模式" : "已離開示範管理模式"); return; }

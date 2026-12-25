@@ -11,6 +11,7 @@ service cloud.firestore {
         && request.auth.token.email in ['g11224465@gmail.com'];
     }
     function signedIn() { return request.auth != null; }
+    function normEmail(e) { return e.lower(); }
     function str(v, max) { return v is string && v.size() <= max; }
 
     function validSession(d) {
@@ -79,6 +80,48 @@ service cloud.firestore {
     // 季費固定成員名冊：只有管理者可讀寫（雲端同步）。
     match /season_members/{docId} {
       allow read, write: if isAdmin();
+    }
+
+    // 季費會員登入信箱對照：管理者維護；會員只能讀自己信箱那一筆，不能列出全名冊。
+    match /season_member_profiles/{email} {
+      allow read: if isAdmin()
+        || (signedIn() && request.auth.token.email != null
+          && normEmail(request.auth.token.email) == email);
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['name','gender','level','email','updatedAt'])
+        && request.resource.data.email == email
+        && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
+        && request.resource.data.gender in ['female','male']
+        && request.resource.data.level in ['初學','中階','進階'];
+      allow delete: if isAdmin();
+    }
+
+    function seasonProfile() {
+      return get(/databases/$(database)/documents/season_member_profiles/$(normEmail(request.auth.token.email))).data;
+    }
+    function validSeasonAttendance(d) {
+      let profile = seasonProfile();
+      let s = sessionForSignup(d);
+      return d.keys().hasOnly(['sessionId','uid','name','gender','level','createdAt','updatedAt'])
+        && d.uid == request.auth.uid
+        && d.name == profile.name
+        && d.gender == profile.gender
+        && d.level == profile.level
+        && s.status == 'open'
+        && request.time < s.deadlineTs;
+    }
+
+    // 季費出席名單：公開只含姓名/性別/程度；只有名冊內且信箱已驗證的會員可報名自己。
+    match /season_attendance/{attendanceId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.auth.token.email_verified == true
+        && attendanceId == request.resource.data.sessionId + '_' + request.auth.uid
+        && validSeasonAttendance(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      allow update: if isAdmin();
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
     }
 
     // 私人名單：聯絡方式/備註/繳費/到場，只有本人與管理者可讀。
