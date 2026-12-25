@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>排球臨打報名</title>
 <meta name="description" content="排球臨打場次報名、候補與名單查詢">
-<link rel="stylesheet" href="styles.css?v=12">
+<link rel="stylesheet" href="styles.css?v=13">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#facc15">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -38,7 +38,7 @@
 
   <section id="tabSwitchAdmin" class="card season-card" hidden></section>
 
-  <nav class="view-tabs" aria-label="報名頁面切換">
+  <nav id="viewTabs" class="view-tabs" aria-label="報名頁面切換" hidden>
     <button id="dropinTab" class="btn view-tab active" type="button" hidden>🏐 臨打報名</button>
     <button id="seasonTab" class="btn view-tab" type="button" hidden>👥 季費會員報名</button>
   </nav>
@@ -119,7 +119,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js?v=5"></script>
-<script type="module" src="app.js?v=45"></script>
+<script type="module" src="app.js?v=46"></script>
   <button id="aiChatBtn" class="ai-fab" type="button">🏐 AI 小幫手</button>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");</script>
 </body>

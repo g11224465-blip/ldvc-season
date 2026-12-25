@@ -172,6 +172,7 @@ main h2, .toolbar h2{color:#fff}
 
 /* ---------- 季費會員報名 ---------- */
 .view-tabs{display:flex;gap:8px;margin:0 0 16px;flex-wrap:wrap}
+.view-tabs[hidden]{display:none}
 .view-tab{flex:1;min-width:150px;padding:12px 16px;font-weight:800;background:#fff;color:#172554}
 .view-tab.active{background:#facc15;border-color:#facc15;color:#172554}
 .season-card{margin-bottom:16px}

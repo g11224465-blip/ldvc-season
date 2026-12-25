@@ -901,6 +901,12 @@ function canSeeSeasonTab() {
 function seasonTabIsPublic() {
   return DEMO ? localStorage.getItem("ldvc-season-tab-visible") !== "0" : state.seasonTabPublic !== false;
 }
+function bothTabsPublic() {
+  // 上方頁籤列只在兩頁都公開開啟時顯示；只有一頁開啟就直接顯示該頁內容，不顯示頁籤列。
+  // 載入中（null）視為未確定，先不顯示避免閃現。管理員也依同一規則，預覽改走開關專區的預覽按鈕。
+  if (DEMO) return dropinTabIsPublic() && seasonTabIsPublic();
+  return state.dropinTabPublic === true && state.seasonTabPublic === true;
+}
 async function opToggleSeasonTab() {
   if (!isAdmin()) throw new Error("只有管理員可以切換季費頁籤可見性");
   const next = !seasonTabIsPublic();
@@ -1049,16 +1055,21 @@ function renderTabSwitchAdmin() {
   const box = $("#tabSwitchAdmin");
   if (!box) return;
   if (!isAdmin()) { box.hidden = true; box.innerHTML = ""; return; }
-  const row = (label, isPublic, id) => `
+  const row = (label, isPublic, id, previewId) => `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0">
       <span>${label}：<strong>${isPublic ? "公開（所有人看得到）" : "關閉（只有管理員看得到）"}</strong></span>
-      <button class="btn ${isPublic ? "btn-danger" : "btn-primary"}" id="${id}" type="button">${isPublic ? "🔒 關閉（僅管理員可見）" : "🔓 開啟（公開）"}</button>
+      <span style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn" id="${previewId}" type="button">👁️ 預覽此頁</button>
+        <button class="btn ${isPublic ? "btn-danger" : "btn-primary"}" id="${id}" type="button">${isPublic ? "🔒 關閉（僅管理員可見）" : "🔓 開啟（公開）"}</button>
+      </span>
     </div>`;
   box.hidden = false;
   box.innerHTML = `<h2>管理員：頁籤開關</h2>
-    ${row("🏐 臨打報名頁籤", dropinTabIsPublic(), "dropinTabToggle")}
-    ${row("👥 季費會員報名頁籤", seasonTabIsPublic(), "seasonTabToggle")}
-    <p class="muted">開關狀態存在雲端，所有裝置一致。${DEMO ? "示範模式只存這台裝置。" : ""}</p>`;
+    ${row("🏐 臨打報名頁籤", dropinTabIsPublic(), "dropinTabToggle", "dropinTabPreview")}
+    ${row("👥 季費會員報名頁籤", seasonTabIsPublic(), "seasonTabToggle", "seasonTabPreview")}
+    <p class="muted">兩頁都公開時才顯示上方頁籤列；只有一頁公開時直接顯示該頁。管理員可用「預覽此頁」查看被關閉的頁面。開關狀態存在雲端，所有裝置一致。${DEMO ? "示範模式只存這台裝置。" : ""}</p>`;
+  $("#dropinTabPreview")?.addEventListener("click", () => setView("dropin"));
+  $("#seasonTabPreview")?.addEventListener("click", () => setView("season"));
   const bind = (id, op, name) => $("#" + id)?.addEventListener("click", async (e) => {
     e.currentTarget.disabled = true;
     try {
@@ -1075,15 +1086,19 @@ function renderSeasonView() {
   renderTabSwitchAdmin();
   const canSee = canSeeSeasonTab();
   const canSeeDropin = canSeeDropinTab();
+  // 頁籤列只在兩頁都公開開啟時顯示；只有一頁開啟（或載入中、兩頁都關）不顯示，直接看該頁內容。
+  const showTabBar = bothTabsPublic();
+  const viewTabs = $("#viewTabs");
+  if (viewTabs) viewTabs.hidden = !showTabBar;
   const seasonTab = $("#seasonTab");
   if (seasonTab) {
-    seasonTab.hidden = !canSee;
-    seasonTab.textContent = isAdmin() && !seasonTabIsPublic() ? "👥 季費會員報名（僅管理員可見）" : "👥 季費會員報名";
+    seasonTab.hidden = !showTabBar;
+    seasonTab.textContent = "👥 季費會員報名";
   }
   const dropinTab = $("#dropinTab");
   if (dropinTab) {
-    dropinTab.hidden = !canSeeDropin;
-    dropinTab.textContent = isAdmin() && !dropinTabIsPublic() ? "🏐 臨打報名（僅管理員可見）" : "🏐 臨打報名";
+    dropinTab.hidden = !showTabBar;
+    dropinTab.textContent = "🏐 臨打報名";
   }
   // 目前頁被關閉（或開關剛載入確定關閉）時導到看得到的頁；兩頁都關閉顯示提示。
   const resolved = resolveView(state.view === "season" ? "season" : "dropin");
