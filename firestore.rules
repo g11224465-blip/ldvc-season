@@ -72,7 +72,8 @@ service cloud.firestore {
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','level','updatedAt'])
           && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
-          && request.resource.data.gender in ['female','male']);
+          && request.resource.data.gender in ['female','male']
+          && request.resource.data.level in ['初學','中階','進階']);
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
@@ -135,6 +136,10 @@ service cloud.firestore {
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
         && str(request.resource.data.note, 200)
         && str(request.resource.data.email, 120)
+        && (request.resource.data.email == ''
+          || (request.auth.token.email != null
+            && normEmail(request.resource.data.email) == normEmail(request.auth.token.email)))
+        && str(request.resource.data.payLast5, 5)
         && request.resource.data.paid == false
         && request.resource.data.attended == false
         && request.resource.data.noShow == false
@@ -144,7 +149,8 @@ service cloud.firestore {
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','payLast5','updatedAt'])
           && str(request.resource.data.contact, 60)
-          && str(request.resource.data.note, 200));
+          && str(request.resource.data.note, 200)
+          && str(request.resource.data.payLast5, 5));
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
