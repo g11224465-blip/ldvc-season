@@ -3435,6 +3435,8 @@ function tourneyCard(t) {
         <button class="btn" data-tourney-draw="${t.id}" type="button">🎲 抽籤分組</button>
         <button class="btn" data-tourney-schedule="${t.id}" type="button">🗓️ 賽程圖</button>
         <button class="btn" data-tourney-signin="${t.id}" type="button">🖊️ 匯出簽到單</button>
+        <button class="btn" data-tourney-announce="${t.id}" type="button">📢 複製公告文</button>
+        <button class="btn btn-teal" data-tourney-ai-announce="${t.id}" type="button">✨ AI 公告</button>
         <button class="btn" data-tourney-manual="${t.id}" type="button">➕ 手動加人</button>
         <button class="btn" data-tourney-edit="${t.id}" type="button">✏️ 編輯比賽</button>
         <button class="btn btn-danger" data-tourney-delete="${t.id}" type="button">🗑️ 刪除比賽</button>` : ""}
@@ -3864,6 +3866,11 @@ function renderTournamentView() {
   bindAll("[data-tourney-draw]", (b) => openTourneyDraw(tOf(b.dataset.tourneyDraw)));
   bindAll("[data-tourney-schedule]", (b) => openTourneySchedule(tOf(b.dataset.tourneySchedule)));
   bindAll("[data-tourney-signin]", (b) => exportTourneySignin(tOf(b.dataset.tourneySignin)));
+  bindAll("[data-tourney-announce]", async (b) => {
+    await navigator.clipboard.writeText(tourneyAnnounceText(tOf(b.dataset.tourneyAnnounce)));
+    toast("公告文已複製");
+  });
+  bindAll("[data-tourney-ai-announce]", (b) => aiTourneyAnnounce(tOf(b.dataset.tourneyAiAnnounce)));
   bindAll("[data-tourney-delete]", async (b) => {
     const t = tOf(b.dataset.tourneyDelete);
     if (!confirm(`確定刪除「${t.title}」與全部報名名單？此動作無法復原。`)) return;
@@ -4206,4 +4213,39 @@ function showTourneyRoster(t) {
       const x = state.tourneyPublic.find((s) => s.id === b.dataset.mTourneyEdit);
       tourneySignupForm(t, x);
     }));
+}
+
+/* ---------- 會內賽公告文 ---------- */
+function tourneyAnnounceText(t) {
+  const d = (iso) => { const x = new Date(iso); return `${x.getMonth() + 1}月${x.getDate()}日${String(x.getHours()).padStart(2,"0")}${String(x.getMinutes()).padStart(2,"0")}`; };
+  const match = t.matchStartDate ? `${t.matchStartDate}${t.matchEndDate && t.matchEndDate !== t.matchStartDate ? " 至 " + t.matchEndDate : ""}` : "待公布";
+  return `【會內賽】羅東排委會
+🏆 ${t.title}
+(1)比賽日期：${match}
+(2)地點：${t.location || ""}
+(3)員額：${t.capacity}位（6人一組抽籤分組）
+(4)費用：女${t.feeFemale}元／男${t.feeMale}元
+(5)報名時間：
+⏰${d(t.startISO)}－${d(t.deadlineISO)}截止，額滿候補
+報名網址：
+${location.origin}${location.pathname}#tournament
+${t.note ? `(6)備註：${t.note}\n` : ""}⚠️⚠️⚠️注意事項⚠️⚠️⚠️
+(1)報名成功需完成繳費（匯款後回報帳號末5碼或私訊粉專），經確認後始完成報名。
+(2)請務必同意遵守場地使用規範。
+(3)活動最終解釋權力歸本會所有。
+(4)如有任何疑慮，歡迎私訊粉專。`;
+}
+async function aiTourneyAnnounce(t) {
+  openModal("✨ AI 會內賽公告", `<p class="muted">生成中…</p>`);
+  try {
+    const text = await callAi("announce", { context:
+      `請把以下會內賽招募公告改寫得更吸引人、排版清楚，保留所有數字與資訊不要增減：\n${tourneyAnnounceText(t)}` });
+    openModal("✨ AI 會內賽公告", `
+      <textarea id="aiTourneyText" rows="16" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
+      <div class="form-actions"><button class="btn btn-primary" id="aiTourneyCopy" type="button">複製公告</button></div>`);
+    $("#aiTourneyCopy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText($("#aiTourneyText").value);
+      toast("公告已複製");
+    });
+  } catch (err) { openModal("✨ AI 會內賽公告", `<p>抱歉，${esc(err.message)}</p>`); }
 }
