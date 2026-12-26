@@ -18,7 +18,7 @@ const state = {
   demoAdmin: false,
   calMonth: null,        // 行事曆顯示月份（Date，當月 1 日）
   knownSignupIds: null,  // 已知的報名 id，用來偵測新報名
-  seasonTerms: [],       // 季別招募 {id,title,capacity,fee,location,scheduleDesc,status,nextSeq,startISO,deadlineISO}
+  seasonTerms: [],       // 季別招募 {id,title,netType,capacity,feeMale,feeFemale,location,scheduleDesc,status,nextSeq,startISO,deadlineISO}
   seasonPublic: [],      // 季費報名公開名單 {id,termId,uid,name,gender,level,seq}
   seasonPrivate: [],     // 季費報名聯絡方式（只有本人或管理者拿得到）
   announcements: [],     // 公告欄 {id,title,body,createdAtISO}（新到舊）
@@ -42,6 +42,17 @@ function feeText(session) {
   if (session.feeMale === session.feeFemale) return `${session.feeMale} 元`;
   return `女 ${session.feeFemale} 元／男 ${session.feeMale} 元`;
 }
+// 舊季別相容：只有單一 fee、沒有 netType 時，男女季費都以舊 fee 顯示，網別顯示未設定；編輯儲存後轉為新欄位。
+function normalizeTerm(term = {}) {
+  const legacyFee = term.fee ?? 0;
+  const { fee, ...rest } = term;
+  return { ...rest,
+    netType: term.netType === "male" || term.netType === "female" ? term.netType : "",
+    feeFemale: term.feeFemale ?? legacyFee,
+    feeMale: term.feeMale ?? legacyFee };
+}
+function termFeeText(term) { return feeText(normalizeTerm(term)); }
+function termNetText(term) { return term.netType ? netLabel(term.netType) : "網別未設定"; }
 function signupsOf(sessionId) {
   return state.publicSignups.filter((s) => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq);
 }
@@ -99,7 +110,7 @@ function demoSeed() {
     pub.push({ id, sessionId: sid, uid, name, gender, seq });
     priv.push({ id, sessionId: sid, uid, contact: "LINE: demo" + i, note: "", paid: false, attended: false });
   });
-  const seasonTerms = [{ id: "demo-term", title: "示範季別", capacity: 18, fee: 3000,
+  const seasonTerms = [{ id: "demo-term", title: "示範季別", netType: "female", capacity: 18, feeFemale: 2700, feeMale: 3000,
     location: "羅東高中體育館", scheduleDesc: "每週六 12:10–15:10", status: "open",
     startISO: new Date().toISOString(), deadlineISO: deadline, nextSeq: 3 }];
   const seasonPublic = [
@@ -115,7 +126,8 @@ const DemoStore = {
   load() {
     try {
       const raw = localStorage.getItem(DEMO_KEY);
-      if (raw) return JSON.parse(raw);
+      if (raw) { const data = JSON.parse(raw);
+        data.seasonTerms = (data.seasonTerms || []).map(normalizeTerm); return data; }
     } catch (e) { /* ignore */ }
     const seed = demoSeed(); this.save(seed); return seed;
   },
@@ -181,9 +193,9 @@ async function initFirebase() {
   F.onSnapshot(F.collection(db, "season_terms"), (snap) => {
     state.seasonTerms = snap.docs.map((d) => {
       const v = d.data();
-      return { id: d.id, ...v,
+      return normalizeTerm({ id: d.id, ...v,
         startISO: v.startTs?.toDate ? v.startTs.toDate().toISOString() : new Date(0).toISOString(),
-        deadlineISO: v.deadlineTs?.toDate ? v.deadlineTs.toDate().toISOString() : new Date().toISOString() };
+        deadlineISO: v.deadlineTs?.toDate ? v.deadlineTs.toDate().toISOString() : new Date().toISOString() });
     }).sort((a, b) => String(b.deadlineISO).localeCompare(String(a.deadlineISO)));
     subscribeSeason();
     renderSeasonView();
@@ -1310,7 +1322,8 @@ async function opSeasonUpdate(signup, { name, gender, level, contact, note }) {
 }
 async function opSaveTerm(data, existingId = null) {
   if (DEMO) {
-    if (existingId) Object.assign(state.seasonTerms.find((t) => t.id === existingId), data);
+    if (existingId) { const t = state.seasonTerms.find((x) => x.id === existingId);
+      Object.assign(t, data); delete t.fee; }
     else state.seasonTerms.unshift({ id: "demo-term-" + Date.now(), nextSeq: 1, ...data });
     demoPersist(); renderSeasonView(); return;
   }
@@ -1319,8 +1332,10 @@ async function opSaveTerm(data, existingId = null) {
     startTs: F.Timestamp.fromDate(new Date(data.startISO)),
     deadlineTs: F.Timestamp.fromDate(new Date(data.deadlineISO)),
     updatedAt: F.serverTimestamp() };
-  delete payload.startISO; delete payload.deadlineISO;
-  if (existingId) await F.updateDoc(F.doc(db, "season_terms", existingId), payload);
+  delete payload.startISO; delete payload.deadlineISO; delete payload.fee;
+  // 舊季別文件若還有單一 fee 欄位，編輯時一併刪除，否則新 rules 欄位白名單會擋下更新。
+  if (existingId) await F.updateDoc(F.doc(db, "season_terms", existingId),
+    { ...payload, fee: F.deleteField() });
   else await F.addDoc(F.collection(db, "season_terms"),
     { ...payload, nextSeq: 1, createdAt: F.serverTimestamp(), createdBy: state.user.email });
 }
@@ -1403,13 +1418,15 @@ function seasonTermCard(term) {
   return `<article class="card session-card" id="season-term-${term.id}">
     <div class="session-head">
       <span class="session-date">👥 ${esc(term.title)}</span>
+      <span class="badge badge-${term.netType || "closed"}">${termNetText(term)}</span>
       ${statusBadge}
       ${mine ? `<span class="tag">你已報名${mineWait ? "（候補）" : ""}</span>` : ""}
     </div>
     <div class="session-meta">
+      網別：${termNetText(term)}<br>
       活動：${esc(term.scheduleDesc || "—")}<br>
       地點：${esc(term.location)}<br>
-      季費：${term.fee} 元<br>
+      季費：${termFeeText(term)}<br>
       報名期間：${fmtDateTime(term.startISO)} ～ ${fmtDateTime(term.deadlineISO)}
     </div>
     <div class="progress ${remaining === 0 ? "full" : ""}"><div style="width:${pct}%"></div></div>
@@ -1436,15 +1453,15 @@ function seasonSignupForm(term, existing = null, manual = false) {
   const { confirmed } = seasonRoster(term);
   const full = !existing && confirmed.length >= term.capacity;
   openModal(existing ? "編輯季費報名" : manual ? "手動加人（季費）" : "季費會員報名", `
-  <p class="muted">${esc(term.title)}・${esc(term.scheduleDesc || "")}・${esc(term.location)}・季費 ${term.fee} 元
+  <p class="muted">${esc(term.title)}・${termNetText(term)}・${esc(term.scheduleDesc || "")}・${esc(term.location)}・季費 ${termFeeText(term)}
   ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
   <form id="seasonSignupForm">
     <div class="field"><label>姓名（公開名單顯示）</label>
       <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
     <div class="field"><label>性別</label>
       <div class="radio-row">
-        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女</label>
-        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男</label>
+        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（季費 ${normalizeTerm(term).feeFemale} 元）</label>
+        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（季費 ${normalizeTerm(term).feeMale} 元）</label>
       </div></div>
     <div class="field"><label>程度（分隊參考）</label>
       <div class="radio-row">
@@ -1479,9 +1496,9 @@ function seasonSignupForm(term, existing = null, manual = false) {
 }
 function termForm(existing = null) {
   const now = new Date();
-  const d = existing || { title: `${now.getFullYear()} 年第 1 季`, capacity: 18, fee: 3000,
+  const d = normalizeTerm(existing || { title: `${now.getFullYear()} 年第 1 季`, netType: "female", capacity: 18, feeFemale: 3000, feeMale: 3000,
     location: "羅東高中體育館", scheduleDesc: "每週六 12:10–15:10", status: "draft",
-    startISO: now.toISOString(), deadlineISO: new Date(now.getTime() + 14 * 86400000).toISOString() };
+    startISO: now.toISOString(), deadlineISO: new Date(now.getTime() + 14 * 86400000).toISOString() });
   const local = (iso) => new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   openModal(existing ? "編輯季別" : "新增季別", `
   <form id="termForm">
@@ -1489,7 +1506,11 @@ function termForm(existing = null) {
       <input type="text" name="title" required maxlength="60" value="${esc(d.title)}" placeholder="例：2026 年第 1 季"></div>
     <div class="grid2">
       <div class="field"><label>名額</label><input type="number" name="capacity" required min="1" max="100" value="${d.capacity}"></div>
-      <div class="field"><label>季費金額（元）</label><input type="number" name="fee" required min="0" max="100000" value="${d.fee}"></div>
+      <div class="field"><label>網別</label><select name="netType" required>
+        ${Object.entries(NET_LABEL).map(([v, l]) => `<option value="${v}" ${(d.netType || "female") === v ? "selected" : ""}>${l}</option>`).join("")}
+      </select></div>
+      <div class="field"><label>女生季費（元）</label><input type="number" name="feeFemale" required min="0" max="100000" value="${d.feeFemale}"></div>
+      <div class="field"><label>男生季費（元）</label><input type="number" name="feeMale" required min="0" max="100000" value="${d.feeMale}"></div>
       <div class="field"><label>狀態</label><select name="status">
         <option value="draft" ${d.status === "draft" ? "selected" : ""}>尚未開放（預建）</option>
         <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
@@ -1510,8 +1531,9 @@ function termForm(existing = null) {
   $("#termForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
-    const data = { title: fd.get("title").trim(), capacity: Number(fd.get("capacity")),
-      fee: Number(fd.get("fee")), status: fd.get("status"), location: fd.get("location").trim(),
+    const data = { title: fd.get("title").trim(), netType: fd.get("netType"), capacity: Number(fd.get("capacity")),
+      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")),
+      status: fd.get("status"), location: fd.get("location").trim(),
       scheduleDesc: fd.get("scheduleDesc").trim(),
       startISO: new Date(fd.get("start")).toISOString(),
       deadlineISO: new Date(fd.get("deadline")).toISOString() };
