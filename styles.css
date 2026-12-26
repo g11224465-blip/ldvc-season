@@ -187,3 +187,8 @@ main h2, .toolbar h2{color:#fff}
 
 .attend-row select,.attend-row input[type=text]{border:1px solid #dbeafe;border-radius:12px;padding:8px 10px;font-size:15px;font-family:inherit}
 @media(min-width:640px){.attend-row{grid-template-columns:180px 1fr}}
+
+/* ---------- 季費會員管理 ---------- */
+.member-manage-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line)}
+.member-manage-row input[type=text]{flex:1;min-width:110px;border:1px solid #dbeafe;border-radius:12px;padding:8px 10px;font-size:15px;font-family:inherit}
+.member-manage-row select{border:1px solid #dbeafe;border-radius:12px;padding:8px 10px;font-size:15px;font-family:inherit;background:#fff}

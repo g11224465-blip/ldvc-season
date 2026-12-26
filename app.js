@@ -1604,7 +1604,9 @@ function renderSeasonView() {
       名冊也可在分隊工具貼上 LINE 名單匯入。</p>
       <div class="season-roster">${members.length
         ? members.map((m) => `<span class="tag ${m.gender === "female" ? "f" : "m"}">${esc(m.name)}（${m.gender === "female" ? "女" : "男"}・${esc(m.level || "中階")}）</span>`).join("")
-        : `<span class="muted">尚無名冊</span>`}</div>`;
+        : `<span class="muted">尚無名冊</span>`}</div>
+      <div style="margin-top:12px"><button class="btn btn-teal" id="seasonManageBtn" type="button">🛠️ 管理季費會員</button></div>`;
+    $("#seasonManageBtn").addEventListener("click", openSeasonMemberManager);
   } else {
     adminBox.hidden = true;
     adminBox.innerHTML = "";
@@ -1656,6 +1658,145 @@ function saveSeasonMembers(list) {
     F.setDoc(F.doc(db, "season_members", "roster"), { members: list, updatedAt: F.serverTimestamp() }, { merge: true })
       .catch(() => toast("季費名冊雲端同步失敗，已存本機"));
   }
+}
+/* ---------- 季費會員管理（管理員） ---------- */
+// 刪除/改名時同步清理出席勾選與分隊勾選紀錄，避免殘留舊姓名。
+function pruneSeasonRecords(removedNames, renameMap = {}) {
+  const removed = new Set(removedNames);
+  const mapName = (n) => renameMap[n] || n;
+  const cleanAttendance = (att) => {
+    if (!att || typeof att !== "object") return att;
+    const out = {};
+    Object.entries(att).forEach(([name, v]) => {
+      if (!removed.has(name)) out[mapName(name)] = v;
+    });
+    return out;
+  };
+  const cleanNameList = (list) => Array.isArray(list)
+    ? [...new Set(list.filter((n) => !removed.has(n)).map(mapName))] : list;
+  const cleanSessionMap = (map, cleaner) => {
+    if (!map || typeof map !== "object") return map;
+    const out = {};
+    Object.entries(map).forEach(([sid, v]) => { out[sid] = cleaner(v); });
+    return out;
+  };
+  // 本機：ldvc-attendance-* / ldvc-season-checked-* / ldvc-season-excluded-*
+  const prefixes = [
+    ["ldvc-attendance-", cleanAttendance],
+    ["ldvc-season-checked-", cleanNameList],
+    ["ldvc-season-excluded-", cleanNameList],
+  ];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    const hit = prefixes.find(([pre]) => key && key.startsWith(pre));
+    if (!hit) continue;
+    try {
+      const val = JSON.parse(localStorage.getItem(key) || "null");
+      if (val) localStorage.setItem(key, JSON.stringify(hit[1](val)));
+    } catch { /* 壞資料略過 */ }
+  }
+  // 雲端：season_members/roster 的 attendance / checked / excluded
+  if (fb && isAdmin()) {
+    const { F, db } = fb;
+    const ref = F.doc(db, "season_members", "roster");
+    F.getDoc(ref).then((snap) => {
+      if (!snap.exists()) return;
+      const d = snap.data();
+      return F.setDoc(ref, {
+        attendance: cleanSessionMap(d.attendance, cleanAttendance),
+        checked: cleanSessionMap(d.checked, cleanNameList),
+        excluded: cleanSessionMap(d.excluded, cleanNameList),
+        updatedAt: F.serverTimestamp(),
+      }, { merge: true });
+    }).catch(() => toast("出席紀錄雲端清理失敗，已清本機"));
+  }
+}
+function openSeasonMemberManager() {
+  if (!isAdmin()) return;
+  const members = seasonMembers();
+  const levelOpts = (cur) => ["初學", "中階", "進階"]
+    .map((l) => `<option ${(cur || "中階") === l ? "selected" : ""}>${l}</option>`).join("");
+  const genderOpts = (cur) =>
+    `<option value="male" ${cur !== "female" ? "selected" : ""}>男</option>` +
+    `<option value="female" ${cur === "female" ? "selected" : ""}>女</option>`;
+  openModal("管理季費會員", `
+    <p class="muted">名冊共 ${members.length} 人。修改會同步雲端，與分隊工具、簽到表出席勾選共用同一份名冊；
+    刪除會員會一併清掉其出席勾選紀錄。</p>
+    ${members.length ? members.map((m, i) => `
+    <div class="member-manage-row">
+      <input type="text" data-mem-name="${i}" maxlength="30" value="${esc(m.name)}" aria-label="姓名">
+      <select data-mem-gender="${i}" aria-label="性別">${genderOpts(m.gender)}</select>
+      <select data-mem-level="${i}" aria-label="程度">${levelOpts(m.level)}</select>
+      <button class="btn btn-small btn-teal" data-mem-save="${i}" type="button">💾 儲存</button>
+      <button class="btn btn-small btn-danger" data-mem-delete="${i}" type="button">🗑️ 刪除</button>
+    </div>`).join("") : `<p class="muted">尚無名冊，可在下方手動新增，或季別報名截止後一鍵匯入。</p>`}
+    <h4 style="margin:16px 0 6px">➕ 手動新增會員</h4>
+    <div class="member-manage-row">
+      <input type="text" id="memNewName" maxlength="30" placeholder="姓名" aria-label="新會員姓名">
+      <select id="memNewGender" aria-label="性別">${genderOpts("male")}</select>
+      <select id="memNewLevel" aria-label="程度">${levelOpts("中階")}</select>
+      <button class="btn btn-small btn-primary" id="memAddBtn" type="button">➕ 新增</button>
+    </div>
+    <div class="form-actions" style="justify-content:space-between">
+      <button type="button" class="btn btn-danger" id="memClearBtn" ${members.length ? "" : "disabled"}>🧹 清除全部名冊</button>
+      <button type="button" class="btn" data-close>關閉</button>
+    </div>`);
+  const refresh = () => { renderSeasonView(); openSeasonMemberManager(); };
+  const validName = (name, exceptIdx = -1) => {
+    if (!name) { toast("請填姓名"); return false; }
+    if (seasonMembers().some((m, i) => i !== exceptIdx && m.name === name)) {
+      toast(`名冊已有「${name}」，請勿重複`); return false;
+    }
+    return true;
+  };
+  $("#modalBody").querySelectorAll("[data-mem-save]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const i = Number(b.dataset.memSave);
+      const list = seasonMembers();
+      const old = list[i];
+      if (!old) { refresh(); return; }
+      const name = $(`[data-mem-name="${i}"]`).value.trim();
+      if (!validName(name, i)) return;
+      list[i] = { name, gender: $(`[data-mem-gender="${i}"]`).value,
+                  level: $(`[data-mem-level="${i}"]`).value };
+      saveSeasonMembers(list);
+      if (old.name !== name) pruneSeasonRecords([], { [old.name]: name });
+      toast(`已更新 ${name}`);
+      refresh();
+    }));
+  $("#modalBody").querySelectorAll("[data-mem-delete]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const i = Number(b.dataset.memDelete);
+      const list = seasonMembers();
+      const target = list[i];
+      if (!target) { refresh(); return; }
+      if (!confirm(`確定刪除季費會員「${target.name}」？其出席勾選紀錄會一併清除。`)) return;
+      list.splice(i, 1);
+      saveSeasonMembers(list);
+      pruneSeasonRecords([target.name]);
+      toast(`已刪除 ${target.name}`);
+      refresh();
+    }));
+  $("#memAddBtn").addEventListener("click", () => {
+    const name = $("#memNewName").value.trim();
+    if (!validName(name)) return;
+    const list = seasonMembers();
+    list.push({ name, gender: $("#memNewGender").value, level: $("#memNewLevel").value });
+    saveSeasonMembers(list);
+    toast(`已新增 ${name}`);
+    refresh();
+  });
+  $("#memClearBtn").addEventListener("click", () => {
+    const list = seasonMembers();
+    if (!list.length) return;
+    if (!confirm(`確定清除全部季費名冊（${list.length} 人）？出席勾選紀錄會一併清除。`)) return;
+    if (!confirm("再次確認：真的要清空名冊嗎？此動作無法復原。")) return;
+    saveSeasonMembers([]);
+    pruneSeasonRecords(list.map((m) => m.name));
+    toast("季費名冊已清除");
+    refresh();
+  });
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
 }
 async function loadSeasonCloud(sessionId) {
   if (!fb || !isAdmin()) return null;
