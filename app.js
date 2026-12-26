@@ -23,9 +23,15 @@ const state = {
   seasonPrivate: [],     // 季費報名聯絡方式（只有本人或管理者拿得到）
   hiddenSignups: [],     // 私下報名（管理員限定，公開名單不顯示）
   announcements: [],     // 公告欄 {id,title,body,createdAtISO}（新到舊）
+  tournaments: [],       // 會內賽 {id,title,location,capacity,feeMale,feeFemale,note,status,startISO,deadlineISO,matchStartDate,matchEndDate,nextSeq}
+  tourneyPublic: [],     // 會內賽公開名單 {id,tournamentId,uid,name,gender,seq}
+  tourneyPrivate: [],    // 會內賽私人資料（程度/聯絡，本人或管理者）
+  tourneyAnnouncements: [], // 會內賽公告欄
+  tournamentTabPublic: null, // 會內賽頁籤（settings/tournament_tab）；預設關閉，文件存在且 visible=true 才公開
+  tournCalMonth: null,
   seasonTabPublic: null, // 季費頁籤是否公開可見（settings/season_tab）；null=載入中，先不顯示頁籤避免關閉時閃現
   dropinTabPublic: null, // 臨打頁籤是否公開可見（settings/dropin_tab）；null=載入中，先不顯示頁籤避免關閉時閃現
-  view: location.hash === "#season" ? "season" : "dropin",
+  view: location.hash === "#season" ? "season" : location.hash === "#tournament" ? "tournament" : "dropin",
 };
 
 function toast(msg) {
@@ -126,6 +132,7 @@ function demoSeed() {
   const seasonPrivate = seasonPublic.map((x, i) => ({ id: x.id, termId: x.termId, uid: x.uid,
     contact: "LINE: season" + i, note: "" }));
   return { sessions, publicSignups: pub, privateSignups: priv, seasonTerms, seasonPublic, seasonPrivate,
+    tournaments: [], tourneyPublic: [], tourneyPrivate: [], tourneyAnnouncements: [],
     announcements: [{ id: "demo-ann", title: "示範公告", body: "這是示範公告內容。", createdAtISO: new Date().toISOString() }] };
 }
 const DemoStore = {
@@ -133,7 +140,9 @@ const DemoStore = {
     try {
       const raw = localStorage.getItem(DEMO_KEY);
       if (raw) { const data = JSON.parse(raw);
-        data.seasonTerms = (data.seasonTerms || []).map(normalizeTerm); return data; }
+        data.seasonTerms = (data.seasonTerms || []).map(normalizeTerm);
+        data.tournaments ||= []; data.tourneyPublic ||= []; data.tourneyPrivate ||= [];
+        data.tourneyAnnouncements ||= []; return data; }
     } catch (e) { /* ignore */ }
     const seed = demoSeed(); this.save(seed); return seed;
   },
@@ -147,6 +156,8 @@ const DemoStore = {
 function demoPersist() {
   DemoStore.save({ sessions: state.sessions, publicSignups: state.publicSignups, privateSignups: state.privateSignups,
     seasonTerms: state.seasonTerms, seasonPublic: state.seasonPublic, seasonPrivate: state.seasonPrivate,
+    tournaments: state.tournaments, tourneyPublic: state.tourneyPublic, tourneyPrivate: state.tourneyPrivate,
+    tourneyAnnouncements: state.tourneyAnnouncements,
     announcements: state.announcements });
 }
 
@@ -172,6 +183,7 @@ async function initFirebase() {
     state.user = { uid: user.uid, email: user.email || "", emailVerified: !!user.emailVerified, isAnonymous: !!user.isAnonymous, isAdmin: ADMIN_EMAILS.includes(user.email || "") };
     subscribeSignups();
     subscribeSeason();
+    subscribeTournament();
     render();
   });
 
@@ -184,6 +196,29 @@ async function initFirebase() {
     state.dropinTabPublic = !snap.exists() || snap.data().visible !== false;
     renderSeasonView();
   }, () => { state.dropinTabPublic = true; renderSeasonView(); });
+  // 會內賽頁籤預設關閉：文件存在且 visible === true 才公開。
+  F.onSnapshot(F.doc(db, "settings", "tournament_tab"), (snap) => {
+    state.tournamentTabPublic = snap.exists() && snap.data().visible === true;
+    renderSeasonView();
+  }, () => { state.tournamentTabPublic = false; renderSeasonView(); });
+  F.onSnapshot(F.query(F.collection(db, "tournament_announcements"), F.orderBy("createdAt", "desc")), (snap) => {
+    state.tourneyAnnouncements = snap.docs.map((d) => {
+      const v = d.data();
+      return { id: d.id, ...v,
+        createdAtISO: v.createdAt?.toDate ? v.createdAt.toDate().toISOString() : new Date().toISOString() };
+    });
+    renderSeasonView();
+  }, () => { /* 會內賽公告讀取失敗不影響其他功能 */ });
+  F.onSnapshot(F.collection(db, "tournaments"), (snap) => {
+    state.tournaments = snap.docs.map((d) => {
+      const v = d.data();
+      return { id: d.id, ...v,
+        startISO: v.startTs?.toDate ? v.startTs.toDate().toISOString() : new Date(0).toISOString(),
+        deadlineISO: v.deadlineTs?.toDate ? v.deadlineTs.toDate().toISOString() : new Date().toISOString() };
+    }).sort((a, b) => String(b.deadlineISO).localeCompare(String(a.deadlineISO)));
+    subscribeTournament();
+    renderSeasonView();
+  }, () => { /* 會內賽讀取失敗不影響其他頁 */ });
 
   // 公告欄：公開讀、管理員寫，依建立時間新到舊。
   F.onSnapshot(F.query(F.collection(db, "announcements"), F.orderBy("createdAt", "desc")), (snap) => {
@@ -1069,6 +1104,7 @@ $("#sessionList").addEventListener("click", (e) => {
 });
 $("#newSessionBtn").addEventListener("click", () => sessionForm());
 $("#newTermBtn")?.addEventListener("click", () => termForm());
+$("#newTournamentBtn")?.addEventListener("click", () => tournamentForm());
 $("#batchSessionBtn")?.addEventListener("click", () => batchSessionForm());
 $("#aiAnalyzeBtn")?.addEventListener("click", () => aiAnalyze());
 $("#aiChatBtn")?.addEventListener("click", () => aiChatModal());
@@ -1422,19 +1458,23 @@ function importTermToRoster(term) {
 }
 function tabKnownClosed(which) {
   if (isAdmin()) return false;
-  if (DEMO) return which === "season" ? !canSeeSeasonTab() : !canSeeDropinTab();
-  return which === "season" ? state.seasonTabPublic === false : state.dropinTabPublic === false;
+  if (DEMO) return which === "season" ? !canSeeSeasonTab()
+    : which === "tournament" ? !canSeeTournamentTab() : !canSeeDropinTab();
+  return which === "season" ? state.seasonTabPublic === false
+    : which === "tournament" ? state.tournamentTabPublic === false
+    : state.dropinTabPublic === false;
 }
 function resolveView(view) {
-  if (view === "season" && tabKnownClosed("season"))
-    return tabKnownClosed("dropin") ? "none" : "dropin";
-  if (view === "dropin" && tabKnownClosed("dropin"))
-    return tabKnownClosed("season") ? "none" : "season";
+  const order = ["dropin", "season", "tournament"];
+  if (order.includes(view) && tabKnownClosed(view)) {
+    const fallback = order.find((v) => v !== view && !tabKnownClosed(v));
+    return fallback || "none";
+  }
   return view;
 }
 function setView(view) {
-  state.view = resolveView(view === "season" ? "season" : "dropin");
-  const hash = state.view === "season" ? "#season" : "#dropin";
+  state.view = resolveView(["season", "tournament"].includes(view) ? view : "dropin");
+  const hash = state.view === "season" ? "#season" : state.view === "tournament" ? "#tournament" : "#dropin";
   if (location.hash !== hash) history.replaceState(null, "", hash);
   renderSeasonView();
 }
@@ -1611,9 +1651,11 @@ function renderTabSwitchAdmin() {
   box.innerHTML = `<h2>管理員：頁籤開關</h2>
     ${row("🏐 臨打報名頁籤", dropinTabIsPublic(), "dropinTabToggle", "dropinTabPreview")}
     ${row("👥 季費會員報名頁籤", seasonTabIsPublic(), "seasonTabToggle", "seasonTabPreview")}
+    ${row("🏆 會內賽報名頁籤", tournamentTabIsPublic(), "tournamentTabToggle", "tournamentTabPreview")}
     <p class="muted">上方頁籤列常駐顯示；被關閉的頁籤只有管理員看得到（註明僅管理員可見），管理員可用「預覽此頁」查看。開關狀態存在雲端，所有裝置一致。${DEMO ? "示範模式只存這台裝置。" : ""}</p>`;
   $("#dropinTabPreview")?.addEventListener("click", () => setView("dropin"));
   $("#seasonTabPreview")?.addEventListener("click", () => setView("season"));
+  $("#tournamentTabPreview")?.addEventListener("click", () => setView("tournament"));
   const bind = (id, op, name) => $("#" + id)?.addEventListener("click", async (e) => {
     e.currentTarget.disabled = true;
     try {
@@ -1623,6 +1665,7 @@ function renderTabSwitchAdmin() {
   });
   bind("dropinTabToggle", opToggleDropinTab, "臨打");
   bind("seasonTabToggle", opToggleSeasonTab, "季費");
+  bind("tournamentTabToggle", opToggleTournamentTab, "會內賽");
 }
 function renderSeasonView() {
   const seasonView = $("#seasonView"), dropinView = $("#dropinView");
@@ -1630,8 +1673,9 @@ function renderSeasonView() {
   renderTabSwitchAdmin();
   const canSee = canSeeSeasonTab();
   const canSeeDropin = canSeeDropinTab();
+  const canSeeTourney = canSeeTournamentTab();
   const viewTabs = $("#viewTabs");
-  if (viewTabs) viewTabs.hidden = !(canSee || canSeeDropin);
+  if (viewTabs) viewTabs.hidden = !(canSee || canSeeDropin || canSeeTourney);
   const seasonTab = $("#seasonTab");
   if (seasonTab) {
     seasonTab.hidden = !canSee;
@@ -1642,30 +1686,41 @@ function renderSeasonView() {
     dropinTab.hidden = !canSeeDropin;
     dropinTab.textContent = "🏐 臨打報名" + (isAdmin() && !dropinTabIsPublic() ? "（僅管理員可見）" : "");
   }
-  const resolved = resolveView(state.view === "season" ? "season" : "dropin");
+  const tournamentTab = $("#tournamentTab");
+  if (tournamentTab) {
+    tournamentTab.hidden = !canSeeTourney;
+    tournamentTab.textContent = "🏆 會內賽報名" + (isAdmin() && !tournamentTabIsPublic() ? "（僅管理員可見）" : "");
+  }
+  const resolved = resolveView(["season", "tournament"].includes(state.view) ? state.view : "dropin");
   if (resolved !== state.view) {
     state.view = resolved;
-    const hash = resolved === "season" ? "#season" : "#dropin";
+    const hash = resolved === "season" ? "#season" : resolved === "tournament" ? "#tournament" : "#dropin";
     if (location.hash !== hash) history.replaceState(null, "", hash);
   }
   const isSeason = state.view === "season" && canSee;
   const isDropin = state.view === "dropin" && canSeeDropin;
+  const isTourney = state.view === "tournament" && canSeeTourney;
   seasonView.hidden = !isSeason;
   dropinView.hidden = !isDropin;
+  const tournamentView = $("#tournamentView");
+  if (tournamentView) tournamentView.hidden = !isTourney;
   seasonTab?.classList.toggle("active", isSeason);
   dropinTab?.classList.toggle("active", isDropin);
+  tournamentTab?.classList.toggle("active", isTourney);
   const noPage = $("#noPageView");
   if (noPage) {
     const loading = !isAdmin() && !DEMO &&
       ((state.view === "season" && state.seasonTabPublic === null) ||
        (state.view === "dropin" && state.dropinTabPublic === null) ||
+       (state.view === "tournament" && state.tournamentTabPublic === null) ||
        (state.view === "none" && (state.seasonTabPublic === null || state.dropinTabPublic === null)));
-    noPage.hidden = isSeason || isDropin;
+    noPage.hidden = isSeason || isDropin || isTourney;
     if (!noPage.hidden)
       noPage.innerHTML = loading
         ? `<h2>載入中…</h2><p class="muted">正在確認報名頁面狀態。</p>`
         : `<h2>目前沒有開放的報名頁面</h2><p class="muted">報名頁面暫時關閉，請稍後再來，或聯絡管理員。</p>`;
   }
+  if (isTourney) renderTournamentView();
   if (!isSeason) return;
 
   const adminBox = $("#seasonAdmin");
@@ -2344,7 +2399,9 @@ $("#seasonTab")?.addEventListener("click", () => {
   setView("season");
   if (isAdmin()) loadSeasonAdminData();
 });
-window.addEventListener("hashchange", () => setView(location.hash === "#season" ? "season" : "dropin"));
+$("#tournamentTab")?.addEventListener("click", () => setView("tournament"));
+window.addEventListener("hashchange", () => setView(
+  location.hash === "#season" ? "season" : location.hash === "#tournament" ? "tournament" : "dropin"));
 
 $("#adminBtn").addEventListener("click", async () => {
   if (DEMO) { state.demoAdmin = !state.demoAdmin; render(); toast(state.demoAdmin ? "已進入示範管理模式" : "已離開示範管理模式"); return; }
@@ -2895,4 +2952,877 @@ function openHidden(session) {
       toast("已加入私下報名"); openHidden(session);
     } catch (err) { toast("加入失敗：" + err.message); }
   });
+}
+
+/* ---------- 會內賽報名 ---------- */
+function tourneySignupsOf(tid) {
+  return state.tourneyPublic.filter((x) => x.tournamentId === tid).sort((a, b) => a.seq - b.seq);
+}
+function tourneyRoster(t) {
+  const all = tourneySignupsOf(t.id);
+  return { confirmed: all.slice(0, t.capacity), waitlist: all.slice(t.capacity), all };
+}
+function tourneyOpen(t) {
+  const now = new Date();
+  return t.status === "open" && new Date(t.startISO) <= now && new Date(t.deadlineISO) > now;
+}
+function myTourneySignup(tid) {
+  if (!state.user) return null;
+  return state.tourneyPublic.find((x) => x.tournamentId === tid && x.uid === state.user.uid) || null;
+}
+function tourneyPrivateOf(id) { return state.tourneyPrivate.find((x) => x.id === id) || null; }
+function canSeeTournamentTab() {
+  if (isAdmin()) return true;
+  if (DEMO) return localStorage.getItem("ldvc-tournament-tab-visible") === "1";
+  return state.tournamentTabPublic === true;
+}
+function tournamentTabIsPublic() {
+  return DEMO ? localStorage.getItem("ldvc-tournament-tab-visible") === "1" : state.tournamentTabPublic === true;
+}
+async function opToggleTournamentTab() {
+  if (!isAdmin()) throw new Error("只有管理員可以切換會內賽頁籤可見性");
+  const next = !tournamentTabIsPublic();
+  if (DEMO) {
+    localStorage.setItem("ldvc-tournament-tab-visible", next ? "1" : "0");
+    renderSeasonView();
+    return next;
+  }
+  const { F, db } = fb;
+  await F.setDoc(F.doc(db, "settings", "tournament_tab"),
+    { visible: next, updatedAt: F.serverTimestamp(), updatedBy: state.user.email }, { merge: true });
+  state.tournamentTabPublic = next;
+  renderSeasonView();
+  return next;
+}
+async function opTourneySignup(t, { name, gender, level, contact, note }, manualUid = null) {
+  if (!canSeeTournamentTab()) throw new Error("會內賽報名目前未開放");
+  const uid = manualUid || state.user.uid;
+  const id = `${t.id}_${uid}`;
+  if (DEMO) {
+    if (state.tourneyPublic.some((x) => x.id === id)) throw new Error("你已經報名這場會內賽了");
+    const seq = t.nextSeq; t.nextSeq += 1;
+    state.tourneyPublic.push({ id, tournamentId: t.id, uid, name, gender, seq });
+    state.tourneyPrivate.push({ id, tournamentId: t.id, uid, contact, note, level });
+    demoPersist(); renderSeasonView();
+    return seq;
+  }
+  const { F, db } = fb;
+  let seq = null;
+  await F.runTransaction(db, async (tx) => {
+    const tRef = F.doc(db, "tournaments", t.id);
+    const pubRef = F.doc(db, "tournament_signups_public", id);
+    const privRef = F.doc(db, "tournament_signups_private", id);
+    const [tSnap, pubSnap] = await Promise.all([tx.get(tRef), tx.get(pubRef)]);
+    if (!tSnap.exists()) throw new Error("比賽不存在");
+    const d = tSnap.data();
+    const now = new Date();
+    if (d.status !== "open" || d.startTs.toDate() > now || d.deadlineTs.toDate() <= now)
+      throw new Error("這場會內賽尚未開放或已截止報名");
+    if (pubSnap.exists()) throw new Error("你已經報名這場會內賽了");
+    seq = d.nextSeq;
+    tx.set(pubRef, { tournamentId: t.id, uid, name, gender, seq,
+      createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.set(privRef, { tournamentId: t.id, uid, contact, note, level: level || "中階",
+      email: (state.user && state.user.email) || "",
+      createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.update(tRef, { nextSeq: seq + 1 });
+  });
+  return seq;
+}
+async function opTourneyCancel(signup) {
+  if (DEMO) {
+    state.tourneyPublic = state.tourneyPublic.filter((x) => x.id !== signup.id);
+    state.tourneyPrivate = state.tourneyPrivate.filter((x) => x.id !== signup.id);
+    demoPersist(); renderSeasonView(); return;
+  }
+  const { F, db } = fb;
+  const batch = F.writeBatch(db);
+  batch.delete(F.doc(db, "tournament_signups_public", signup.id));
+  batch.delete(F.doc(db, "tournament_signups_private", signup.id));
+  await batch.commit();
+}
+async function opTourneyUpdate(signup, { name, gender, level, contact, note }) {
+  if (DEMO) {
+    Object.assign(signup, { name, gender });
+    const p = tourneyPrivateOf(signup.id); if (p) Object.assign(p, { contact, note, level });
+    demoPersist(); renderSeasonView(); return;
+  }
+  const { F, db } = fb;
+  const batch = F.writeBatch(db);
+  batch.update(F.doc(db, "tournament_signups_public", signup.id),
+    { name, gender, updatedAt: F.serverTimestamp() });
+  batch.update(F.doc(db, "tournament_signups_private", signup.id),
+    { contact, note, level: level || "中階", updatedAt: F.serverTimestamp() });
+  await batch.commit();
+}
+async function opSaveTournament(data, existingId = null) {
+  if (DEMO) {
+    if (existingId) Object.assign(state.tournaments.find((x) => x.id === existingId), data);
+    else state.tournaments.unshift({ id: "demo-tourney-" + Date.now(), nextSeq: 1, ...data });
+    demoPersist(); renderSeasonView(); return;
+  }
+  const { F, db } = fb;
+  const payload = { ...data,
+    startTs: F.Timestamp.fromDate(new Date(data.startISO)),
+    deadlineTs: F.Timestamp.fromDate(new Date(data.deadlineISO)),
+    updatedAt: F.serverTimestamp() };
+  delete payload.startISO; delete payload.deadlineISO;
+  if (existingId) await F.updateDoc(F.doc(db, "tournaments", existingId), payload);
+  else await F.addDoc(F.collection(db, "tournaments"),
+    { ...payload, nextSeq: 1, createdAt: F.serverTimestamp(), createdBy: state.user.email });
+}
+async function opDeleteTournament(t) {
+  if (DEMO) {
+    state.tournaments = state.tournaments.filter((x) => x.id !== t.id);
+    state.tourneyPublic = state.tourneyPublic.filter((x) => x.tournamentId !== t.id);
+    state.tourneyPrivate = state.tourneyPrivate.filter((x) => x.tournamentId !== t.id);
+    demoPersist(); renderSeasonView(); return;
+  }
+  const { F, db } = fb;
+  const batch = F.writeBatch(db);
+  tourneySignupsOf(t.id).forEach((x) => {
+    batch.delete(F.doc(db, "tournament_signups_public", x.id));
+    batch.delete(F.doc(db, "tournament_signups_private", x.id));
+  });
+  batch.delete(F.doc(db, "tournaments", t.id));
+  await batch.commit();
+}
+async function opSaveTourneyAnnouncement(data, existingId = null) {
+  if (DEMO) {
+    if (existingId) Object.assign(state.tourneyAnnouncements.find((a) => a.id === existingId), data);
+    else state.tourneyAnnouncements.unshift({ id: "demo-tann-" + Date.now(), createdAtISO: new Date().toISOString(), ...data });
+    demoPersist(); renderSeasonView(); return;
+  }
+  const { F, db } = fb;
+  if (existingId) await F.updateDoc(F.doc(db, "tournament_announcements", existingId),
+    { ...data, updatedAt: F.serverTimestamp() });
+  else await F.addDoc(F.collection(db, "tournament_announcements"),
+    { ...data, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp(), createdBy: state.user.email });
+}
+async function opDeleteTourneyAnnouncement(ann) {
+  if (DEMO) {
+    state.tourneyAnnouncements = state.tourneyAnnouncements.filter((a) => a.id !== ann.id);
+    demoPersist(); renderSeasonView(); return;
+  }
+  const { F, db } = fb;
+  await F.deleteDoc(F.doc(db, "tournament_announcements", ann.id));
+}
+function tourneyPdfEmbedUrl(url) {
+  const s = String(url || "").trim();
+  const m = s.match(/drive\.google\.com\/file\/d\/([\w-]+)/) || s.match(/[?&]id=([\w-]+)/);
+  if (s.includes("drive.google.com") && m) return `https://drive.google.com/file/d/${m[1]}/preview`;
+  return "";
+}
+function compressImageFile(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const scale = Math.min(1, 1200 / img.width);
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+      let quality = 0.7;
+      let data = c.toDataURL("image/jpeg", quality);
+      while (data.length > 850000 && quality > 0.3) {
+        quality -= 0.1;
+        data = c.toDataURL("image/jpeg", quality);
+      }
+      if (data.length > 900000) reject(new Error("圖片壓縮後仍太大，請換小一點的圖或裁切後再傳"));
+      else resolve(data);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("圖片讀取失敗，請確認是 JPG/PNG")); };
+    img.src = url;
+  });
+}
+function tourneyAnnouncementForm(existing = null, preset = null) {
+  let imageData = existing?.imageData || "";
+  const rows = (existing?.scheduleRows || preset?.scheduleRows || []).map((r) => ({ ...r }));
+  openModal(existing ? "編輯會內賽公告" : "新增會內賽公告", `
+  <form id="tAnnForm">
+    <div class="field"><label>標題</label>
+      <input type="text" name="title" required maxlength="80" value="${esc(preset?.title || existing?.title || "")}" placeholder="例：分組名單與賽程"></div>
+    <div class="field"><label>內容</label>
+      <textarea name="body" maxlength="5000" rows="6" placeholder="公告內容（分組名單、賽程…）">${esc(preset?.body || existing?.body || "")}</textarea></div>
+    <div class="field"><label>🗓️ 賽程時程表（選填）</label>
+      <div id="schedRows"></div>
+      <button type="button" class="btn btn-small" id="schedAdd">＋ 新增一列（時間／場地／對戰）</button></div>
+    <div class="field"><label>🖼️ 公告圖片（選填，JPG/PNG）</label>
+      <input type="file" id="tAnnImage" accept="image/jpeg,image/png">
+      <p class="muted">圖片會在瀏覽器壓縮（寬 1200、品質 0.7）後存入公告，免費不用升級；太大會提示換圖。</p>
+      <div id="tAnnImagePreview">${imageData ? `<img class="tourney-ann-img" src="${imageData}" alt="公告圖片">
+        <button type="button" class="btn btn-small btn-danger" id="tAnnImageRemove">移除圖片</button>` : ""}</div></div>
+    <div class="field"><label>📄 PDF 連結（選填）</label>
+      <input type="url" name="pdfUrl" maxlength="500" value="${esc(existing?.pdfUrl || "")}" placeholder="貼 Google Drive 分享連結">
+      <p class="muted">PDF 檔案太大無法直接存網站，請先上傳 Google Drive、開啟「知道連結的人可檢視」分享，再把連結貼這裡，公告會嵌入預覽。</p></div>
+    <div class="form-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="submit" class="btn btn-primary">${existing ? "儲存公告" : "發布公告"}</button>
+    </div>
+  </form>`);
+  const renderRows = () => {
+    $("#schedRows").innerHTML = rows.map((r, i) => `
+      <div class="sched-row">
+        <input type="text" data-sched="time" data-i="${i}" maxlength="30" placeholder="時間 例：09:00" value="${esc(r.time || "")}">
+        <input type="text" data-sched="court" data-i="${i}" maxlength="30" placeholder="場地 例：A 場" value="${esc(r.court || "")}">
+        <input type="text" data-sched="match" data-i="${i}" maxlength="80" placeholder="對戰 例：第1組 vs 第2組" value="${esc(r.match || "")}">
+        <button type="button" class="btn btn-small btn-danger" data-sched-del="${i}">刪</button>
+      </div>`).join("");
+    $("#schedRows").querySelectorAll("[data-sched]").forEach((inp) =>
+      inp.addEventListener("input", () => { rows[Number(inp.dataset.i)][inp.dataset.sched] = inp.value; }));
+    $("#schedRows").querySelectorAll("[data-sched-del]").forEach((b) =>
+      b.addEventListener("click", () => { rows.splice(Number(b.dataset.schedDel), 1); renderRows(); }));
+  };
+  renderRows();
+  $("#schedAdd").addEventListener("click", () => {
+    if (rows.length >= 60) { toast("時程表最多 60 列"); return; }
+    rows.push({ time: "", court: "", match: "" }); renderRows();
+  });
+  const bindRemove = () => $("#tAnnImageRemove")?.addEventListener("click", () => {
+    imageData = ""; $("#tAnnImagePreview").innerHTML = "";
+  });
+  bindRemove();
+  $("#tAnnImage").addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      imageData = await compressImageFile(file);
+      $("#tAnnImagePreview").innerHTML = `<img class="tourney-ann-img" src="${imageData}" alt="公告圖片">
+        <button type="button" class="btn btn-small btn-danger" id="tAnnImageRemove">移除圖片</button>`;
+      bindRemove();
+      toast("圖片已壓縮，可發布");
+    } catch (err) { toast(err.message); e.target.value = ""; }
+  });
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#tAnnForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const scheduleRows = rows
+      .map((r) => ({ time: (r.time || "").trim(), court: (r.court || "").trim(), match: (r.match || "").trim() }))
+      .filter((r) => r.time || r.court || r.match);
+    const data = { title: fd.get("title").trim(), body: fd.get("body").trim(),
+      scheduleRows, imageData, pdfUrl: fd.get("pdfUrl").trim() };
+    if (!data.body && !scheduleRows.length && !imageData && !data.pdfUrl) {
+      toast("請至少填內容、時程表、圖片或 PDF 連結其中一項"); return;
+    }
+    const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try { await opSaveTourneyAnnouncement(data, existing?.id || null); toast("公告已發布"); closeModal(); renderSeasonView(); }
+    catch (err) { toast("儲存失敗：" + err.message); btn.disabled = false; }
+  });
+}
+function renderTourneyAnnouncements() {
+  const box = $("#tourneyAnnouncementBox");
+  if (!box) return;
+  const list = [...state.tourneyAnnouncements]
+    .sort((a, b) => String(b.createdAtISO).localeCompare(String(a.createdAtISO)));
+  if (!list.length && !isAdmin()) { box.hidden = true; box.innerHTML = ""; return; }
+  box.hidden = false;
+  box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h2>📢 會內賽公告欄</h2>
+      ${isAdmin() ? `<button class="btn btn-primary" id="newTAnnBtn" type="button">＋ 新增公告</button>` : ""}
+    </div>
+    ${list.length ? list.map((a) => {
+      const embed = tourneyPdfEmbedUrl(a.pdfUrl);
+      return `
+    <article style="padding:10px 0;border-bottom:1px dashed #dbeafe">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        <strong>${esc(a.title)}</strong>
+        <span class="muted">${fmtDateTime(a.createdAtISO)}</span>
+      </div>
+      ${a.body ? `<p style="white-space:pre-wrap;line-height:1.7;margin:6px 0">${esc(a.body)}</p>` : ""}
+      ${a.scheduleRows?.length ? `<table class="tourney-schedule-table">
+        <thead><tr><th>時間</th><th>場地</th><th>對戰組合</th></tr></thead>
+        <tbody>${a.scheduleRows.map((r) => `<tr><td>${esc(r.time || "")}</td><td>${esc(r.court || "")}</td><td>${esc(r.match || "")}</td></tr>`).join("")}</tbody>
+      </table>` : ""}
+      ${a.imageData ? `<img class="tourney-ann-img" src="${a.imageData}" alt="${esc(a.title)}">` : ""}
+      ${embed ? `<iframe class="tourney-pdf-frame" src="${esc(embed)}" title="${esc(a.title)} PDF" loading="lazy"></iframe>` : ""}
+      <div class="session-actions">
+        ${a.pdfUrl ? `<a class="btn btn-small" href="${esc(a.pdfUrl)}" target="_blank" rel="noopener">📄 開啟 PDF</a>` : ""}
+        <button class="btn btn-small" data-tann-png="${esc(a.id)}" type="button">🖼️ 下載公告圖 PNG</button>
+        ${isAdmin() ? `<button class="btn btn-small" data-tann-edit="${esc(a.id)}" type="button">✏️ 編輯</button>
+        <button class="btn btn-small btn-danger" data-tann-delete="${esc(a.id)}" type="button">🗑️ 刪除</button>` : ""}
+      </div>
+    </article>`;
+    }).join("") : `<p class="muted">目前沒有公告。分組名單、賽程時程表、圖片與 PDF 可公告在這裡。</p>`}`;
+  $("#newTAnnBtn")?.addEventListener("click", () => tourneyAnnouncementForm());
+  box.querySelectorAll("[data-tann-edit]").forEach((b) => b.addEventListener("click", () =>
+    tourneyAnnouncementForm(state.tourneyAnnouncements.find((a) => a.id === b.dataset.tannEdit))));
+  box.querySelectorAll("[data-tann-delete]").forEach((b) => b.addEventListener("click", async () => {
+    const ann = state.tourneyAnnouncements.find((a) => a.id === b.dataset.tannDelete);
+    if (!confirm(`確定刪除公告「${ann.title}」？`)) return;
+    try { await opDeleteTourneyAnnouncement(ann); toast("公告已刪除"); renderSeasonView(); }
+    catch (e) { toast("刪除失敗：" + e.message); }
+  }));
+  box.querySelectorAll("[data-tann-png]").forEach((b) => b.addEventListener("click", () => {
+    const ann = state.tourneyAnnouncements.find((a) => a.id === b.dataset.tannPng);
+    const schedText = (ann.scheduleRows || []).map((r) => `${r.time} ${r.court} ${r.match}`).join("\n");
+    downloadTourneyTextImage(ann.title, [ann.body, schedText].filter(Boolean).join("\n"), `會內賽公告-${ann.title}.png`);
+  }));
+}
+function renderTourneyCalendar() {
+  const box = $("#tourneyCalendarBox");
+  if (!box) return;
+  if (!state.tournCalMonth) {
+    const now = new Date();
+    state.tournCalMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  }
+  const y = state.tournCalMonth.getFullYear(), m = state.tournCalMonth.getMonth();
+  const firstDow = new Date(y, m, 1).getDay();
+  const days = new Date(y, m + 1, 0).getDate();
+  const p2 = (n) => String(n).padStart(2, "0");
+  const dateKey = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const todayStr = dateKey(new Date());
+  const byDate = {};
+  const add = (dateStr, label, cls, t) => {
+    (byDate[dateStr] = byDate[dateStr] || []).push({ label, cls, id: t.id });
+  };
+  state.tournaments.filter((t) => isAdmin() || t.status !== "draft").forEach((t) => {
+    add(dateKey(new Date(t.startISO)), `📝 ${t.title} 報名開始`, "reg", t);
+    add(dateKey(new Date(t.deadlineISO)), `⏰ ${t.title} 報名截止`, "deadline", t);
+    if (t.matchStartDate) {
+      const start = new Date(t.matchStartDate + "T00:00:00");
+      const end = new Date((t.matchEndDate || t.matchStartDate) + "T00:00:00");
+      for (let d = new Date(start); d <= end; d.setDate(d.getDate() + 1)) {
+        const key = dateKey(d);
+        const label = key === t.matchStartDate && key === (t.matchEndDate || t.matchStartDate)
+          ? `🏆 ${t.title} 比賽日`
+          : key === t.matchStartDate ? `🏆 ${t.title} 比賽開始`
+          : key === (t.matchEndDate || t.matchStartDate) ? `🏆 ${t.title} 比賽結束`
+          : `🏆 ${t.title} 比賽期間`;
+        add(key, label, "match", t);
+      }
+    }
+  });
+  let cells = WEEK.map((w) => `<div class="cal-dow">${w}</div>`).join("");
+  for (let i = 0; i < firstDow; i++) cells += `<div class="cal-cell empty-cell"></div>`;
+  for (let d = 1; d <= days; d++) {
+    const dateStr = `${y}-${p2(m + 1)}-${p2(d)}`;
+    const list = byDate[dateStr] || [];
+    cells += `<div class="cal-cell ${dateStr === todayStr ? "today" : ""}" ${list.length ? `data-tcal-id="${esc(list[0].id)}"` : ""}>
+      <span class="cal-day">${d}</span>
+      ${list.map((e) => `<span class="cal-event tourney-${e.cls}">${esc(e.label)}</span>`).join("")}
+    </div>`;
+  }
+  box.innerHTML = `
+    <div class="cal-head">
+      <button class="btn btn-small" data-tcal-nav="-1" type="button">‹ 上月</button>
+      <strong>${y} 年 ${m + 1} 月</strong>
+      <button class="btn btn-small" data-tcal-nav="1" type="button">下月 ›</button>
+    </div>
+    <div class="cal-grid">${cells}</div>
+    <p class="muted">📝 報名開始・⏰ 報名截止・🏆 比賽日（開始／期間／結束）。點日期跳到該比賽卡片。</p>`;
+  box.querySelectorAll("[data-tcal-nav]").forEach((b) => b.addEventListener("click", () => {
+    state.tournCalMonth = new Date(y, m + Number(b.dataset.tcalNav), 1);
+    renderTourneyCalendar();
+  }));
+  box.querySelectorAll("[data-tcal-id]").forEach((c) => c.addEventListener("click", () => {
+    const el = document.getElementById("tournament-" + c.dataset.tcalId);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1600); }
+  }));
+}
+function tourneyCard(t) {
+  const { confirmed, waitlist } = tourneyRoster(t);
+  const open = tourneyOpen(t);
+  const remaining = Math.max(t.capacity - confirmed.length, 0);
+  const pct = Math.min(100, Math.round((confirmed.length / Math.max(t.capacity, 1)) * 100));
+  const mine = myTourneySignup(t.id);
+  const mineWait = mine ? confirmed.every((x) => x.id !== mine.id) : false;
+  const statusBadge = t.status === "draft" ? `<span class="badge badge-draft">尚未開放</span>`
+    : open ? (remaining === 0 ? `<span class="badge badge-full">額滿候補中</span>` : `<span class="badge badge-open">報名中</span>`)
+    : `<span class="badge badge-closed">${new Date(t.startISO) > new Date() ? "尚未開始" : "已截止"}</span>`;
+  const row = (x) => {
+    const priv = tourneyPrivateOf(x.id);
+    const isMine = state.user && x.uid === state.user.uid;
+    return `<li class="${isMine ? "mine" : ""}">
+      <span class="row-actions">
+        ${isMine || isAdmin() ? `<button class="btn btn-small" data-tourney-edit-signup="${esc(x.id)}" type="button">編輯</button>` : ""}
+        ${isMine ? `<button class="btn btn-small btn-danger" data-tourney-cancel="${esc(x.id)}" type="button">取消我的報名</button>`
+          : isAdmin() ? `<button class="btn btn-small btn-danger" data-tourney-remove="${esc(x.id)}" type="button">移除</button>` : ""}
+      </span>
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>` : ""}
+    </li>`;
+  };
+  return `<article class="card session-card" id="tournament-${t.id}">
+    <div class="session-head">
+      <span class="session-date">🏆 ${esc(t.title)}</span>
+      ${statusBadge}
+      ${mine ? `<span class="tag">你已報名${mineWait ? "（候補）" : ""}</span>` : ""}
+    </div>
+    <div class="session-meta">
+      地點：${esc(t.location)}<br>
+      費用：${feeText(t)}<br>
+      報名期間：${fmtDateTime(t.startISO)} ～ ${fmtDateTime(t.deadlineISO)}<br>
+      比賽日期：${t.matchStartDate ? fmtDate(t.matchStartDate) : "—"}${t.matchEndDate && t.matchEndDate !== t.matchStartDate ? ` ～ ${fmtDate(t.matchEndDate)}` : ""}
+      ${t.note ? `<br>備註：${esc(t.note)}` : ""}
+    </div>
+    <div class="progress ${remaining === 0 ? "full" : ""}"><div style="width:${pct}%"></div></div>
+    <div class="count-line">正式 ${confirmed.length}／${t.capacity} 人
+      ${remaining > 0 ? `・缺額 ${remaining} 名` : `・<span class="wait">候補 ${waitlist.length} 名</span>`}</div>
+    <div class="session-actions">
+      ${open && !mine ? `<button class="btn btn-primary" data-tourney-signup="${t.id}" type="button">🏆 我要報名會內賽</button>` : ""}
+      ${isAdmin() ? `
+        <button class="btn" data-tourney-draw="${t.id}" type="button">🎲 抽籤分組</button>
+        <button class="btn" data-tourney-schedule="${t.id}" type="button">🗓️ 賽程圖</button>
+        <button class="btn" data-tourney-signin="${t.id}" type="button">🖊️ 匯出簽到單</button>
+        <button class="btn" data-tourney-manual="${t.id}" type="button">➕ 手動加人</button>
+        <button class="btn" data-tourney-edit="${t.id}" type="button">✏️ 編輯比賽</button>
+        <button class="btn btn-danger" data-tourney-delete="${t.id}" type="button">🗑️ 刪除比賽</button>` : ""}
+    </div>
+    <div class="roster">
+      <h4>正式名單（${confirmed.length}／${t.capacity}）</h4>
+      ${confirmed.length ? `<ol>${confirmed.map(row).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
+      <h4>候補名單（${waitlist.length}）</h4>
+      ${waitlist.length ? `<ol>${waitlist.map(row).join("")}</ol>` : `<p class="muted">目前沒有候補</p>`}
+    </div>
+  </article>`;
+}
+function tourneySignupForm(t, existing = null, manual = false) {
+  const priv = existing ? tourneyPrivateOf(existing.id) : null;
+  const { confirmed } = tourneyRoster(t);
+  const full = !existing && confirmed.length >= t.capacity;
+  openModal(existing ? "編輯會內賽報名" : manual ? "手動加人（會內賽）" : "會內賽報名", `
+  <p class="muted">${esc(t.title)}・${esc(t.location)}・費用 ${feeText(t)}
+  ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
+  <form id="tourneySignupForm">
+    <div class="field"><label>姓名（公開名單顯示）</label>
+      <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
+    <div class="field"><label>性別（決定費用）</label>
+      <div class="radio-row">
+        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（${t.feeFemale} 元）</label>
+        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（${t.feeMale} 元）</label>
+      </div></div>
+    <div class="field"><label>程度（抽籤分組參考，不公開）</label>
+      <div class="radio-row">
+        ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
+      </div></div>
+    <div class="field"><label>聯絡方式（只有管理者看得到）</label>
+      <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
+    <div class="field"><label>備註（選填）</label>
+      <input type="text" name="note" maxlength="200" value="${esc(priv?.note || "")}"></div>
+    <div class="form-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="submit" class="btn btn-primary">${existing ? "儲存" : "送出報名"}</button>
+    </div>
+  </form>`);
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#tourneySignupForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = { name: fd.get("name").trim(), gender: fd.get("gender"),
+      level: fd.get("level") || "中階", contact: fd.get("contact").trim(), note: fd.get("note").trim() };
+    const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try {
+      if (existing) { await opTourneyUpdate(existing, data); toast("已更新會內賽報名資料"); }
+      else {
+        const seq = await opTourneySignup(t, data,
+          manual ? "manual-" + Math.random().toString(36).slice(2, 10) : null);
+        toast(seq <= t.capacity ? "會內賽報名成功，正式名單見！" : "已排入候補，有人取消會自動遞補");
+      }
+      closeModal(); renderSeasonView();
+    } catch (err) { toast(err.message || "送出失敗，請再試一次"); btn.disabled = false; }
+  });
+}
+function tournamentForm(existing = null) {
+  const now = new Date();
+  const d = existing || { title: `${now.getFullYear()} 會內賽`, capacity: 36, feeFemale: 0, feeMale: 0,
+    location: "羅東高中體育館", status: "draft", note: "",
+    startISO: now.toISOString(), deadlineISO: new Date(now.getTime() + 14 * 86400000).toISOString(),
+    matchStartDate: nextSaturday(2), matchEndDate: nextSaturday(2) };
+  const local = (iso) => new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  openModal(existing ? "編輯比賽" : "新增比賽", `
+  <form id="tournamentForm">
+    <div class="field"><label>比賽名稱</label>
+      <input type="text" name="title" required maxlength="60" value="${esc(d.title)}" placeholder="例：2026 冬季會內賽"></div>
+    <div class="grid2">
+      <div class="field"><label>收多少人（名額，0＝全候補）</label><input type="number" name="capacity" required min="0" max="200" value="${d.capacity}"></div>
+      <div class="field"><label>狀態</label><select name="status">
+        <option value="draft" ${d.status === "draft" ? "selected" : ""}>尚未開放（預建）</option>
+        <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
+        <option value="closed" ${d.status === "closed" ? "selected" : ""}>關閉報名</option>
+      </select></div>
+      <div class="field"><label>女生費用（元）</label><input type="number" name="feeFemale" required min="0" max="100000" value="${d.feeFemale}"></div>
+      <div class="field"><label>男生費用（元）</label><input type="number" name="feeMale" required min="0" max="100000" value="${d.feeMale}"></div>
+      <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
+      <div class="field"><label>備註（選填）</label><input type="text" name="note" maxlength="300" value="${esc(d.note || "")}"></div>
+      <div class="field"><label>報名開始</label><input type="datetime-local" name="start" required value="${local(d.startISO)}"></div>
+      <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${local(d.deadlineISO)}"></div>
+      <div class="field"><label>比賽開始日</label><input type="date" name="matchStartDate" required value="${esc(d.matchStartDate || "")}"></div>
+      <div class="field"><label>比賽結束日</label><input type="date" name="matchEndDate" required value="${esc(d.matchEndDate || d.matchStartDate || "")}"></div>
+    </div>
+    <div class="form-actions">
+      <button type="button" class="btn" data-close>取消</button>
+      <button type="submit" class="btn btn-primary">儲存比賽</button>
+    </div>
+  </form>`);
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#tournamentForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = { title: fd.get("title").trim(), capacity: Number(fd.get("capacity")),
+      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")),
+      status: fd.get("status"), location: fd.get("location").trim(), note: fd.get("note").trim(),
+      startISO: new Date(fd.get("start")).toISOString(),
+      deadlineISO: new Date(fd.get("deadline")).toISOString(),
+      matchStartDate: fd.get("matchStartDate"), matchEndDate: fd.get("matchEndDate") };
+    if (data.deadlineISO <= data.startISO) { toast("報名截止要晚於開始"); return; }
+    if (data.matchEndDate < data.matchStartDate) { toast("比賽結束日不能早於開始日"); return; }
+    const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
+    try { await opSaveTournament(data, existing?.id || null); toast("比賽已儲存"); closeModal(); renderSeasonView(); }
+    catch (err) { toast("儲存失敗：" + err.message); btn.disabled = false; }
+  });
+}
+/* 抽籤分組：6 人一組，依性別與程度均衡（蛇形分配） */
+const tourneyLastDraw = {}; // tournamentId -> {groups:[[names]], text}
+function drawTourneyGroups(t) {
+  const { confirmed } = tourneyRoster(t);
+  const pool = confirmed.map((x) => ({ ...x, level: tourneyPrivateOf(x.id)?.level || "中階" }));
+  const n = Math.max(1, Math.ceil(pool.length / 6));
+  const score = { "進階": 3, "中階": 2, "初學": 1 };
+  const sorted = [...pool].sort(() => Math.random() - 0.5).sort((a, b) =>
+    (score[b.level] || 2) - (score[a.level] || 2) ||
+    (a.gender === b.gender ? 0 : a.gender === "female" ? -1 : 1));
+  const groups = Array.from({ length: n }, () => []);
+  sorted.forEach((s, i) => {
+    const r = Math.floor(i / n);
+    groups[r % 2 === 0 ? i % n : n - 1 - (i % n)].push(s);
+  });
+  return groups;
+}
+function openTourneyDraw(t) {
+  let round = 0;
+  openModal("🎲 會內賽抽籤分組", `
+    <p class="muted">${esc(t.title)}：正式名單依性別與程度均衡隨機分組，6 人一組。</p>
+    <div class="form-actions" style="justify-content:flex-start">
+      <button class="btn btn-primary" id="tDrawGo" type="button">🎲 抽籤分組</button>
+      <button class="btn btn-teal" id="tDrawRedraw" type="button">🔁 重新抽籤</button>
+    </div>
+    <div id="tDrawResult"></div>`);
+  const draw = () => {
+    const { confirmed } = tourneyRoster(t);
+    if (!confirmed.length) { $("#tDrawResult").innerHTML = `<p class="muted">尚無正式名單</p>`; return; }
+    round += 1;
+    const groups = drawTourneyGroups(t);
+    const text = groups.map((g, i) => `【第 ${i + 1} 組】（${g.length} 人）${g.map((s) => s.name).join("、")}`).join("\n");
+    tourneyLastDraw[t.id] = { groups: groups.map((g) => g.map((s) => s.name)), text };
+    $("#tDrawResult").innerHTML =
+      `<p class="muted">第 ${round} 輪・共 ${confirmed.length} 人・${groups.length} 組</p>` +
+      groups.map((g, i) => `<h4>第 ${i + 1} 組（${g.length} 人）</h4><p>${g.map((s) =>
+        `${esc(s.name)}<span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span><span class="tag">${esc(s.level)}</span>`).join(" ")}</p>`).join("") +
+      `<div class="form-actions">
+        <button class="btn" id="tDrawCopy" type="button">📋 複製分組結果</button>
+        <button class="btn btn-primary" id="tDrawAnnounce" type="button">📢 發到公告欄</button>
+      </div>`;
+    $("#tDrawCopy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(`🏆 ${t.title} 分組名單（第 ${round} 輪）\n${text}`);
+      toast("分組結果已複製");
+    });
+    $("#tDrawAnnounce").addEventListener("click", () =>
+      tourneyAnnouncementForm(null, { title: `${t.title} 分組名單`, body: text }));
+  };
+  $("#tDrawGo").addEventListener("click", draw);
+  $("#tDrawRedraw").addEventListener("click", draw);
+  draw();
+}
+/* 賽程產生 */
+const TOURNEY_FORMATS = [
+  ["rr3", "三角循環（3 隊單循環）", 3],
+  ["rr4", "四角循環（4 隊單循環）", 4],
+  ["rr5", "五角循環（5 隊單循環）", 5],
+  ["rr3x2", "兩個三角循環（6 隊分 2 組）", 6],
+  ["rr3rr4", "一個三角＋一個四角循環（7 隊）", 7],
+  ["rr4x2", "兩個四角循環（8 隊分 2 組）", 8],
+  ["single", "單淘汰賽", 0],
+  ["double", "雙淘汰賽", 0],
+  ["rr-elim", "循環賽＋淘汰賽（小組前二晉級四強）", 0],
+];
+function rrMatches(teams) {
+  // 圓桌法排輪次，奇數隊加輪空
+  const list = [...teams];
+  if (list.length % 2) list.push(null);
+  const n = list.length, rounds = [];
+  let arr = [...list];
+  for (let r = 0; r < n - 1; r++) {
+    const matches = [];
+    for (let i = 0; i < n / 2; i++) {
+      const a = arr[i], b = arr[n - 1 - i];
+      if (a && b) matches.push([a, b]);
+    }
+    rounds.push(matches);
+    arr = [arr[0], arr[n - 1], ...arr.slice(1, n - 1)];
+  }
+  return rounds;
+}
+function elimRounds(teams, labelPrefix = "") {
+  // 單淘汰：種子序配對，非 2 的冪次前幾隊輪空
+  let size = 1;
+  while (size < teams.length) size *= 2;
+  const seeds = [...teams];
+  while (seeds.length < size) seeds.push(null);
+  const lines = [];
+  let current = seeds;
+  let roundNo = 1;
+  while (current.length > 1) {
+    const roundName = current.length === 2 ? "決賽" : current.length === 4 ? "四強" : current.length === 8 ? "八強" : `第 ${roundNo} 輪`;
+    const next = [];
+    for (let i = 0; i < current.length; i += 2) {
+      const a = current[i], b = current[i + 1];
+      if (a && b) { lines.push(`${labelPrefix}${roundName}：${a} vs ${b}`); next.push(`${a}／${b} 勝者`); }
+      else next.push(a || b);
+    }
+    current = next;
+    roundNo += 1;
+  }
+  return lines;
+}
+function buildTourneySchedule(format, teams) {
+  const lines = [];
+  const rrBlock = (title, group) => {
+    lines.push(`【${title}】${group.join("、")}`);
+    rrMatches(group).forEach((matches, i) => {
+      lines.push(`第 ${i + 1} 輪：` + matches.map(([a, b]) => `${a} vs ${b}`).join("；"));
+    });
+  };
+  if (format === "rr3" || format === "rr4" || format === "rr5") {
+    rrBlock("單循環", teams);
+  } else if (format === "rr3x2") {
+    rrBlock("A 組（三角循環）", teams.slice(0, 3));
+    rrBlock("B 組（三角循環）", teams.slice(3, 6));
+  } else if (format === "rr3rr4") {
+    rrBlock("A 組（三角循環）", teams.slice(0, 3));
+    rrBlock("B 組（四角循環）", teams.slice(3, 7));
+  } else if (format === "rr4x2") {
+    rrBlock("A 組（四角循環）", teams.slice(0, 4));
+    rrBlock("B 組（四角循環）", teams.slice(4, 8));
+  } else if (format === "single") {
+    lines.push(...elimRounds(teams));
+  } else if (format === "double") {
+    lines.push("【勝部】");
+    lines.push(...elimRounds(teams, "勝部"));
+    lines.push("【敗部】（勝部落敗隊伍進入，輸兩場淘汰）");
+    let size = 1;
+    while (size < teams.length) size *= 2;
+    let losers = Math.max(2, size / 2);
+    let roundNo = 1;
+    while (losers > 1) {
+      lines.push(`敗部第 ${roundNo} 輪：${losers} 隊配對（勝部落敗者依序遞補）`);
+      losers = Math.ceil(losers / 2);
+      roundNo += 1;
+    }
+    lines.push("【總決賽】勝部冠軍 vs 敗部冠軍（敗部冠軍勝則加賽一場）");
+  } else if (format === "rr-elim") {
+    const half = Math.ceil(teams.length / 2);
+    rrBlock("A 組循環", teams.slice(0, half));
+    rrBlock("B 組循環", teams.slice(half));
+    lines.push("【淘汰賽】");
+    lines.push("四強：A 組第一 vs B 組第二");
+    lines.push("四強：B 組第一 vs A 組第二");
+    lines.push("決賽：四強勝者 vs 四強勝者");
+    lines.push("季軍賽：四強敗者 vs 四強敗者");
+  }
+  return lines.join("\n");
+}
+function downloadTourneyTextImage(title, body, filename) {
+  const lines = [];
+  String(body).split("\n").forEach((raw) => {
+    let s = raw;
+    while (s.length > 34) { lines.push(s.slice(0, 34)); s = s.slice(34); }
+    lines.push(s);
+  });
+  const lineH = 52;
+  const height = Math.max(700, 330 + lines.length * lineH + 110);
+  const c = document.createElement("canvas"); c.width = 1080; c.height = height;
+  const x = c.getContext("2d");
+  const rr = (a, b, w, h, r) => { x.beginPath(); x.roundRect(a, b, w, h, r); };
+  x.fillStyle = "#1e40af"; x.fillRect(0, 0, 1080, height);
+  x.fillStyle = "rgba(255,255,255,0.12)";
+  for (let i = 0; i < 10; i++) for (let j = 0; j < Math.ceil(height / 110); j++) {
+    x.beginPath(); x.arc(60 + i * 110 + (j % 2) * 50, 60 + j * 110, 14, 0, 7); x.fill();
+  }
+  x.fillStyle = "#facc15"; rr(60, 60, 960, 190, 60); x.fill();
+  x.fillStyle = "#1e3a8a"; x.textAlign = "center";
+  x.font = "bold 64px 'Microsoft JhengHei',sans-serif";
+  x.fillText("🏆 羅東排委會會內賽", 540, 175);
+  x.fillStyle = "#ffffff"; rr(70, 285, 940, height - 285 - 90, 48); x.fill();
+  x.fillStyle = "#1e3a8a";
+  x.font = "bold 56px 'Microsoft JhengHei',sans-serif";
+  x.fillText(title.slice(0, 20), 540, 375);
+  x.textAlign = "left"; x.fillStyle = "#334155";
+  x.font = "40px 'Microsoft JhengHei',sans-serif";
+  lines.forEach((line, i) => x.fillText(line, 120, 455 + i * lineH));
+  x.textAlign = "center"; x.fillStyle = "rgba(255,255,255,0.85)";
+  x.font = "36px sans-serif";
+  x.fillText("g11224465-blip.github.io/ldvc-season", 540, height - 40);
+  const a = document.createElement("a");
+  a.href = c.toDataURL("image/png");
+  a.download = filename;
+  a.click();
+  toast("圖片已下載");
+}
+function openTourneySchedule(t) {
+  const draw = tourneyLastDraw[t.id];
+  const groupCount = draw ? draw.groups.length : Math.max(2, Math.ceil(tourneyRoster(t).confirmed.length / 6) || 2);
+  openModal("🗓️ 會內賽賽程圖", `
+    <p class="muted">${esc(t.title)}：選賽制產出賽程。隊伍名稱${draw ? "使用最近一次抽籤組別" : "以 A、B、C…帶入（先抽籤可帶入組別）"}。</p>
+    <div class="field"><label>賽制</label>
+      <select id="tSchedFormat">${TOURNEY_FORMATS.map(([v, label]) =>
+        `<option value="${v}">${label}</option>`).join("")}</select></div>
+    <div class="field"><label>隊伍數（淘汰／循環＋淘汰用）</label>
+      <input type="number" id="tSchedTeams" min="2" max="32" value="${groupCount}"></div>
+    <div class="form-actions" style="justify-content:flex-start">
+      <button class="btn btn-primary" id="tSchedGo" type="button">🗓️ 產生賽程</button>
+    </div>
+    <div id="tSchedResult"></div>`);
+  const gen = () => {
+    const format = $("#tSchedFormat").value;
+    const fixed = TOURNEY_FORMATS.find(([v]) => v === format)[2];
+    const count = fixed || Math.max(2, Number($("#tSchedTeams").value) || 2);
+    const teams = Array.from({ length: count }, (_, i) =>
+      draw && draw.groups[i] ? `第 ${i + 1} 組` : String.fromCharCode(65 + i) + " 隊");
+    const formatLabel = TOURNEY_FORMATS.find(([v]) => v === format)[1];
+    const text = buildTourneySchedule(format, teams);
+    $("#tSchedResult").innerHTML = `
+      <h4>${esc(formatLabel)}</h4>
+      <p style="white-space:pre-wrap;line-height:1.8">${esc(text)}</p>
+      <div class="form-actions">
+        <button class="btn" id="tSchedCopy" type="button">📋 複製賽程文字</button>
+        <button class="btn" id="tSchedPng" type="button">🖼️ 下載賽程圖 PNG</button>
+        <button class="btn btn-primary" id="tSchedAnnounce" type="button">📢 發到公告欄</button>
+      </div>`;
+    $("#tSchedCopy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText(`🏆 ${t.title} 賽程（${formatLabel}）\n${text}`);
+      toast("賽程已複製");
+    });
+    $("#tSchedPng").addEventListener("click", () =>
+      downloadTourneyTextImage(`${t.title} 賽程`, `${formatLabel}\n${text}`, `賽程圖-${t.title}.png`));
+    $("#tSchedAnnounce").addEventListener("click", () =>
+      tourneyAnnouncementForm(null, { title: `${t.title} 賽程（${formatLabel}）`, body: text }));
+  };
+  $("#tSchedGo").addEventListener("click", gen);
+  gen();
+}
+/* 簽到單 .docx：備註只留一欄 */
+function exportTourneySignin(t) {
+  const { confirmed, waitlist } = tourneyRoster(t);
+  const list = [...confirmed.map((x) => ({ name: x.name, gender: x.gender })),
+                ...waitlist.map((x) => ({ name: x.name + "（候補）", gender: x.gender }))];
+  const totalRows = Math.max(30, list.length);
+  const xe = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const run = (text, size, bold) =>
+    `<w:r><w:rPr><w:rFonts w:ascii="DFKai-SB" w:eastAsia="標楷體" w:hAnsi="DFKai-SB"/><w:sz w:val="${size}"/>${bold ? "<w:b/>" : ""}</w:rPr><w:t xml:space="preserve">${xe(text)}</w:t></w:r>`;
+  const para = (text, size, opts = {}) =>
+    `<w:p><w:pPr>${opts.center ? '<w:jc w:val="center"/>' : ""}<w:spacing w:after="40"/></w:pPr>${run(text, size, opts.bold)}</w:p>`;
+  const cell = (text, width, opts = {}) =>
+    `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>` +
+    `<w:p><w:pPr>${opts.center ? '<w:jc w:val="center"/>' : ""}</w:pPr>${text ? run(text, 28, opts.bold) : ""}</w:p></w:tc>`;
+  const widths = [600, 2400, 3000, 3000];
+  const tableXml = (from, to) => {
+    let rows = `<w:tr>${cell("編號", widths[0], { center: true })}${cell("姓　　名", widths[1], { center: true })}${cell("簽　　名", widths[2], { center: true })}${cell("備　註", widths[3], { center: true })}</w:tr>`;
+    for (let i = from; i < to; i++) {
+      const s = list[i];
+      rows += `<w:tr><w:trPr><w:trHeight w:val="560" w:hRule="atLeast"/></w:trPr>` +
+        cell(String(i + 1), widths[0], { center: true }) +
+        cell(s ? s.name : "", widths[1], { bold: !!(s && s.gender === "female") }) +
+        cell("", widths[2]) + cell("", widths[3]) + `</w:tr>`;
+    }
+    return `<w:tbl><w:tblPr><w:tblW w:w="9000" w:type="dxa"/><w:tblBorders>` +
+      ["top", "left", "bottom", "right", "insideH", "insideV"]
+        .map((b) => `<w:${b} w:val="single" w:sz="8" w:space="0" w:color="000000"/>`).join("") +
+      `</w:tblBorders></w:tblPr><w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>${rows}</w:tbl>`;
+  };
+  const pages = [];
+  let from = 0, pageSize = 14;
+  while (from < totalRows) {
+    const to = Math.min(from + pageSize, totalRows);
+    pages.push(tableXml(from, to));
+    from = to; pageSize = 16;
+  }
+  const dateText = t.matchStartDate
+    ? `${t.matchStartDate}${t.matchEndDate && t.matchEndDate !== t.matchStartDate ? " ～ " + t.matchEndDate : ""}` : "";
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>` +
+    para("羅東鎮體育會排球委員會", 52, { center: true }) +
+    para(t.title, 52, { center: true }) +
+    para(`日　　期：${dateText}`, 28) +
+    para(`地　　點：${t.location}`, 28) +
+    para("簽到單：", 28) +
+    pages.join(`<w:p><w:r><w:br w:type="page"/></w:r></w:p>`) +
+    `<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="720" w:right="720" w:bottom="360" w:left="720"/></w:sectPr>` +
+    `</w:body></w:document>`;
+  const blob = zipStore([
+    ["[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
+    ["_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+    ["word/document.xml", documentXml],
+  ]);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `簽到單-${t.title}.docx`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast("簽到單已匯出");
+}
+function renderTournamentView() {
+  renderTourneyCalendar();
+  renderTourneyAnnouncements();
+  const newBtn = $("#newTournamentBtn");
+  if (newBtn) newBtn.hidden = !isAdmin();
+  const list = [...state.tournaments]
+    .filter((t) => isAdmin() || t.status !== "draft")
+    .sort((a, b) => (tourneyOpen(b) - tourneyOpen(a)) || String(b.deadlineISO).localeCompare(String(a.deadlineISO)));
+  $("#tourneyEmptyState").hidden = list.length > 0;
+  $("#tournamentList").innerHTML = list.map(tourneyCard).join("");
+  const tOf = (id) => state.tournaments.find((t) => t.id === id);
+  const signupOf = (id) => state.tourneyPublic.find((x) => x.id === id);
+  const bindAll = (sel, fn) => $("#tournamentList").querySelectorAll(sel).forEach((b) =>
+    b.addEventListener("click", () => fn(b)));
+  bindAll("[data-tourney-signup]", (b) => tourneySignupForm(tOf(b.dataset.tourneySignup)));
+  bindAll("[data-tourney-manual]", (b) => tourneySignupForm(tOf(b.dataset.tourneyManual), null, true));
+  bindAll("[data-tourney-edit]", (b) => tournamentForm(tOf(b.dataset.tourneyEdit)));
+  bindAll("[data-tourney-draw]", (b) => openTourneyDraw(tOf(b.dataset.tourneyDraw)));
+  bindAll("[data-tourney-schedule]", (b) => openTourneySchedule(tOf(b.dataset.tourneySchedule)));
+  bindAll("[data-tourney-signin]", (b) => exportTourneySignin(tOf(b.dataset.tourneySignin)));
+  bindAll("[data-tourney-delete]", async (b) => {
+    const t = tOf(b.dataset.tourneyDelete);
+    if (!confirm(`確定刪除「${t.title}」與全部報名名單？此動作無法復原。`)) return;
+    try { await opDeleteTournament(t); toast("比賽已刪除"); renderSeasonView(); }
+    catch (e) { toast("刪除失敗：" + e.message); }
+  });
+  bindAll("[data-tourney-edit-signup]", (b) => {
+    const x = signupOf(b.dataset.tourneyEditSignup);
+    tourneySignupForm(tOf(x.tournamentId), x);
+  });
+  const cancel = async (b, mine) => {
+    const x = signupOf(b.dataset.tourneyCancel || b.dataset.tourneyRemove);
+    if (!confirm(mine ? "確定取消你的會內賽報名？" : `確定移除 ${x.name} 的會內賽報名？`)) return;
+    try { await opTourneyCancel(x); toast("已取消報名，候補將自動遞補"); renderSeasonView(); }
+    catch (e) { toast("取消失敗：" + e.message); }
+  };
+  bindAll("[data-tourney-cancel]", (b) => cancel(b, true));
+  bindAll("[data-tourney-remove]", (b) => cancel(b, false));
+}
+let unsubTourneyPub = null, unsubTourneyPriv = null, tourneySubscribedKey = "";
+function subscribeTournament() {
+  if (!fb) return;
+  const { F, db } = fb;
+  const ids = state.tournaments.slice(0, 10).map((t) => t.id);
+  const key = ids.join(",") + "|" + (state.user ? state.user.uid + state.user.isAdmin : "");
+  if (key === tourneySubscribedKey) return;
+  tourneySubscribedKey = key;
+  if (unsubTourneyPub) unsubTourneyPub();
+  if (unsubTourneyPriv) unsubTourneyPriv();
+  if (!ids.length) { state.tourneyPublic = []; state.tourneyPrivate = []; renderSeasonView(); return; }
+  unsubTourneyPub = F.onSnapshot(
+    F.query(F.collection(db, "tournament_signups_public"), F.where("tournamentId", "in", ids)),
+    (snap) => { state.tourneyPublic = snap.docs.map((d) => ({ id: d.id, ...d.data() })); renderSeasonView(); },
+    () => { /* 會內賽名單讀取失敗不影響其他頁 */ });
+  if (!state.user) return;
+  const q = state.user.isAdmin
+    ? F.query(F.collection(db, "tournament_signups_private"), F.where("tournamentId", "in", ids))
+    : F.query(F.collection(db, "tournament_signups_private"), F.where("uid", "==", state.user.uid));
+  unsubTourneyPriv = F.onSnapshot(q, (snap) => {
+    state.tourneyPrivate = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    renderSeasonView();
+  }, () => { /* 非管理者讀不到別人的聯絡方式是正常現象 */ });
 }

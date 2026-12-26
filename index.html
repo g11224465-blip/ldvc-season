@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>羅東排委會季租活動</title>
 <meta name="description" content="羅東排委會季租活動：臨打報名、季費會員報名與名單查詢">
-<link rel="stylesheet" href="styles.css?v=20">
+<link rel="stylesheet" href="styles.css?v=21">
   <link rel="manifest" href="manifest.json?v=2">
   <meta name="theme-color" content="#facc15">
   <link rel="apple-touch-icon" href="icon-192.png">
@@ -41,6 +41,7 @@
   <nav id="viewTabs" class="view-tabs" aria-label="報名頁面切換">
     <button id="dropinTab" class="btn view-tab active" type="button" hidden>🏐 臨打報名</button>
     <button id="seasonTab" class="btn view-tab" type="button" hidden>👥 季費會員報名</button>
+    <button id="tournamentTab" class="btn view-tab" type="button" hidden>🏆 會內賽報名</button>
   </nav>
 
   <section id="seasonView" hidden>
@@ -64,6 +65,34 @@
     </section>
     <section id="seasonTermList" class="session-list" aria-live="polite"></section>
     <p id="seasonEmptyState" class="empty" hidden>目前沒有開放報名的季別。</p>
+  </section>
+
+  <section id="tournamentView" hidden>
+    <section class="howto card">
+      <h3>🏆 會內賽報名</h3>
+      <ul>
+        <li>會內賽開放報名時在此報名，額滿排候補，有人取消會依報名順序自動遞補。</li>
+        <li>不用註冊帳號也能報名；登入信箱（Google 或信箱密碼）後報名，換裝置也能管理自己的報名。</li>
+        <li>公開名單只顯示姓名與性別；程度與聯絡方式只有管理者看得到。</li>
+        <li>分組名單與賽程會公告在下方公告欄。</li>
+      </ul>
+    </section>
+    <section class="card calendar-card">
+      <h2 class="cal-title" style="margin:0 0 8px">🗓️ 會內賽行事曆</h2>
+      <div id="tourneyCalendarBox"></div>
+    </section>
+    <section id="tourneyAnnouncementBox" class="card season-card" hidden></section>
+    <section class="toolbar">
+      <div>
+        <h2>比賽列表</h2>
+        <p class="muted">選擇比賽報名；取消請在截止前操作。</p>
+      </div>
+      <span class="toolbar-actions">
+        <button id="newTournamentBtn" class="btn btn-primary" type="button" hidden>＋ 新增比賽</button>
+      </span>
+    </section>
+    <section id="tournamentList" class="session-list" aria-live="polite"></section>
+    <p id="tourneyEmptyState" class="empty" hidden>目前沒有開放報名的會內賽。</p>
   </section>
 
   <section id="noPageView" class="card season-card" aria-live="polite">
@@ -124,7 +153,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="firebase-config.js?v=5"></script>
-<script type="module" src="app.js?v=63"></script>
+<script type="module" src="app.js?v=64"></script>
   <button id="aiChatBtn" class="ai-fab" type="button">🏐 AI 小幫手</button>
 <script>if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");</script>
 </body>

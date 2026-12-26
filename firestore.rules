@@ -212,6 +212,116 @@ service cloud.firestore {
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
 
+
+    // 會內賽：所有人可讀；只有管理者可建立/編輯/刪除。
+    // 例外：球友報名交易只能把 nextSeq 加 1，且比賽須開放且在報名期間內。
+    function validTournament(d) {
+      return d.keys().hasOnly(['title','location','capacity','feeMale','feeFemale','note','status',
+              'startTs','deadlineTs','matchStartDate','matchEndDate','nextSeq','createdAt','updatedAt','createdBy'])
+        && str(d.title, 60) && str(d.location, 60) && str(d.note, 300)
+        && d.capacity is int && d.capacity >= 0 && d.capacity <= 200
+        && d.feeMale is int && d.feeMale >= 0 && d.feeMale <= 100000
+        && d.feeFemale is int && d.feeFemale >= 0 && d.feeFemale <= 100000
+        && d.status in ['open','closed','draft']
+        && d.startTs is timestamp && d.deadlineTs is timestamp
+        && str(d.matchStartDate, 10) && str(d.matchEndDate, 10)
+        && d.nextSeq is int && d.nextSeq >= 1;
+    }
+    match /tournaments/{tournamentId} {
+      allow read: if true;
+      allow create: if isAdmin() && validTournament(request.resource.data)
+        && request.resource.data.nextSeq == 1;
+      allow delete: if isAdmin();
+      allow update: if (isAdmin() && validTournament(request.resource.data)
+          && request.resource.data.nextSeq >= resource.data.nextSeq)
+        || (signedIn()
+          && resource.data.status == 'open'
+          && request.time >= resource.data.startTs
+          && request.time < resource.data.deadlineTs
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextSeq'])
+          && request.resource.data.nextSeq == resource.data.nextSeq + 1);
+    }
+
+    function tournamentForSignup(d) {
+      return get(/databases/$(database)/documents/tournaments/$(d.tournamentId)).data;
+    }
+    function tournamentWindowOpen(d, checkSeq) {
+      let t = tournamentForSignup(d);
+      return t.status == 'open'
+        && request.time >= t.startTs
+        && request.time < t.deadlineTs
+        && (!checkSeq || d.seq == t.nextSeq);
+    }
+
+    // 會內賽公開名單：所有人可讀（只有姓名/性別/順序）。
+    match /tournament_signups_public/{signupId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['tournamentId','uid','name','gender','seq','createdAt','updatedAt'])
+        && signupId == request.resource.data.tournamentId + '_' + request.resource.data.uid
+        && (isAdmin() || request.resource.data.uid == request.auth.uid)
+        && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
+        && request.resource.data.gender in ['female','male']
+        && request.resource.data.seq is int && request.resource.data.seq >= 1
+        && request.resource.data.createdAt == request.time
+        && (isAdmin() || tournamentWindowOpen(request.resource.data, true));
+      allow update: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','updatedAt'])
+          && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
+          && request.resource.data.gender in ['female','male']);
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // 會內賽私人名單：程度/聯絡方式/備註，只有本人與管理者可讀；信箱只能填自己的登入信箱。
+    match /tournament_signups_private/{signupId} {
+      allow read: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['tournamentId','uid','contact','note','level','email','createdAt','updatedAt'])
+        && signupId == request.resource.data.tournamentId + '_' + request.resource.data.uid
+        && (isAdmin() || request.resource.data.uid == request.auth.uid)
+        && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
+        && str(request.resource.data.note, 200)
+        && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階'])
+        && str(request.resource.data.email, 120)
+        && (request.resource.data.email == ''
+          || (request.auth.token.email != null
+            && normEmail(request.resource.data.email) == normEmail(request.auth.token.email)))
+        && request.resource.data.createdAt == request.time
+        && (isAdmin() || tournamentWindowOpen(request.resource.data, false));
+      allow update: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','updatedAt'])
+          && str(request.resource.data.contact, 60)
+          && str(request.resource.data.note, 200)
+          && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階']));
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // 會內賽公告欄：所有人可讀，只有管理者可新增/編輯/刪除。
+    // 可附賽程時程表（scheduleRows）、壓縮後圖片 base64（imageData，上限約 900KB 字元）、PDF 連結（pdfUrl）。
+    function validTourneyAnn(d) {
+      return str(d.title, 80) && d.title.size() >= 1
+        && str(d.body, 5000)
+        && (!('scheduleRows' in d) || (d.scheduleRows is list && d.scheduleRows.size() <= 60))
+        && (!('imageData' in d) || str(d.imageData, 900000))
+        && (!('pdfUrl' in d) || str(d.pdfUrl, 500));
+    }
+    match /tournament_announcements/{annId} {
+      allow read: if true;
+      allow create: if isAdmin()
+        && request.resource.data.keys().hasOnly(['title','body','scheduleRows','imageData','pdfUrl','createdAt','updatedAt','createdBy'])
+        && validTourneyAnn(request.resource.data)
+        && str(request.resource.data.createdBy, 120);
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title','body','scheduleRows','imageData','pdfUrl','updatedAt'])
+        && validTourneyAnn(request.resource.data);
+      allow delete: if isAdmin();
+    }
+
     // 公告欄：所有人可讀，只有管理者可新增/編輯/刪除。
     match /announcements/{annId} {
       allow read: if true;
