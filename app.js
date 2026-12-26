@@ -1370,12 +1370,8 @@ function importTermToRoster(term) {
   }
   if (!confirm(`把「${term.title}」正式名單 ${confirmed.length} 人匯入${netLabel(term.netType)}季費名冊？\n同名成員會更新性別／程度，新成員會新增。`)) return;
   const list = seasonMembers(term.netType);
-  let added = 0, updated = 0;
-  confirmed.forEach((x) => {
-    const exist = list.find((m) => m.name === x.name);
-    if (exist) { exist.gender = x.gender; exist.level = x.level || "中階"; updated++; }
-    else { list.push({ name: x.name, gender: x.gender, level: x.level || "中階" }); added++; }
-  });
+  const { added, updated } = mergeMembersOrdered(list,
+    confirmed.map((x) => ({ name: x.name, gender: x.gender, level: x.level || "中階" })));
   saveSeasonMembers(term.netType, list);
   toast(`已匯入${netLabel(term.netType)}季費名冊：新增 ${added} 人、更新 ${updated} 人（該名冊共 ${list.length} 人）`);
   renderSeasonView();
@@ -1698,18 +1694,76 @@ function readLocalSeasonMembers(net) {
     return Array.isArray(legacy) ? legacy : [];
   } catch { return []; }
 }
+// 預設排序：女生置頂（同性別維持原相對順序）。只在第一次載入新版、批次匯入、新增時套用；
+// 管理員拖曳排定的順序存 explicit order（陣列順序本身），之後載入不重排。
+function femalesFirst(list) {
+  const arr = Array.isArray(list) ? list : [];
+  return [...arr.filter((m) => m.gender === "female"), ...arr.filter((m) => m.gender !== "female")];
+}
+// 新成員插入位置：女生排在最後一位女生之後（女生區末），男生排最後。
+function insertMemberOrdered(list, member) {
+  if (member.gender === "female") {
+    let idx = -1;
+    list.forEach((m, i) => { if (m.gender === "female") idx = i; });
+    list.splice(idx + 1, 0, member);
+  } else list.push(member);
+  return list;
+}
+// 匯入合併：同名更新性別/程度（位置不動，保留手動順序），新人依女生置頂插入。
+function mergeMembersOrdered(list, incoming) {
+  let added = 0, updated = 0;
+  (incoming || []).forEach((x) => {
+    const exist = list.find((m) => m.name === x.name);
+    if (exist) { exist.gender = x.gender; exist.level = x.level || exist.level || "中階"; updated++; }
+    else { insertMemberOrdered(list, { name: x.name, gender: x.gender, level: x.level || "中階" }); added++; }
+  });
+  return { added, updated };
+}
+function reorderMembers(list, from, to) {
+  if (from === to || from < 0 || to < 0 || from >= list.length || to >= list.length) return list;
+  const [moved] = list.splice(from, 1);
+  list.splice(to, 0, moved);
+  return list;
+}
+let seasonOrderMigrated = false;
 function seasonMembers(net) {
-  return readLocalSeasonMembers(net === "male" ? "male" : "female");
+  net = net === "male" ? "male" : "female";
+  if (!seasonOrderMigrated) {
+    seasonOrderMigrated = true;
+    // 既有名冊第一次載入新版：本機先套用一次女生置頂（只寫本機，不覆寫雲端；
+    // 雲端那份由 applySeasonMembersCloud 依 orderFemaleFirst 旗標處理一次）。
+    if (!localStorage.getItem("ldvc-season-females-first-v55")) {
+      localStorage.setItem("ldvc-season-females-first-v55", "1");
+      ["female", "male"].forEach((n) => {
+        const list = readLocalSeasonMembers(n);
+        if (list.length) localStorage.setItem(seasonMembersKey(n), JSON.stringify(femalesFirst(list)));
+      });
+    }
+  }
+  return readLocalSeasonMembers(net);
 }
 function applySeasonMembersCloud(d) {
   if (!d) return;
+  let female = null, male = null;
   if (Array.isArray(d.membersFemale) || Array.isArray(d.membersMale)) {
-    localStorage.setItem(seasonMembersKey("female"), JSON.stringify(d.membersFemale || []));
-    localStorage.setItem(seasonMembersKey("male"), JSON.stringify(d.membersMale || []));
+    female = d.membersFemale || []; male = d.membersMale || [];
   } else if (Array.isArray(d.members)) {
-    localStorage.setItem(seasonMembersKey("female"), JSON.stringify(d.members));
-    localStorage.setItem(seasonMembersKey("male"), JSON.stringify(d.members));
+    female = d.members; male = d.members;
+  } else return;
+  if (d.orderFemaleFirst !== true) {
+    // 既有名冊第一次載入新版：女生置頂一次並存回雲端＋旗標，之後（含手動拖曳順序）不再重排。
+    female = femalesFirst(female); male = femalesFirst(male);
+    localStorage.setItem("ldvc-season-females-first-v55", "1");
+    if (fb && isAdmin()) {
+      const { F, db } = fb;
+      const payload = { membersFemale: female, membersMale: male, orderFemaleFirst: true,
+                        updatedAt: F.serverTimestamp() };
+      if (F.deleteField) payload.members = F.deleteField();
+      F.setDoc(F.doc(db, "season_members", "roster"), payload, { merge: true }).catch(() => {});
+    }
   }
+  localStorage.setItem(seasonMembersKey("female"), JSON.stringify(female));
+  localStorage.setItem(seasonMembersKey("male"), JSON.stringify(male));
 }
 let seasonMembersCloudLoaded = false;
 function ensureSeasonMembersCloudLoaded() {
@@ -1732,7 +1786,7 @@ function saveSeasonMembers(net, list) {
   if (fb && isAdmin()) {
     const { F, db } = fb;
     const field = net === "male" ? "membersMale" : "membersFemale";
-    const payload = { [field]: list, updatedAt: F.serverTimestamp() };
+    const payload = { [field]: list, orderFemaleFirst: true, updatedAt: F.serverTimestamp() };
     if (F.deleteField) payload.members = F.deleteField(); // 清掉舊單一名冊欄位，避免之後誤讀
     F.setDoc(F.doc(db, "season_members", "roster"), payload, { merge: true })
       .catch((e) => toast("季費名冊雲端同步失敗，已存本機：" + (e && e.message || e)));
@@ -1831,15 +1885,19 @@ function openSeasonMemberManager(net = "female") {
       ${["female", "male"].map((n) => `<button class="btn ${n === net ? "btn-primary" : ""}" data-mem-net="${n}" type="button">🏐 ${netLabel(n)}名冊（${seasonMembers(n).length} 人）</button>`).join("")}
     </div>
     <p class="muted">目前管理：<strong>${netLabel(net)}名冊</strong>（${members.length} 人）。女網／男網兩份分開，
-    同一人可同時在兩份；修改同步雲端，刪除只清該網別的出席勾選紀錄。</p>
+    同一人可同時在兩份；修改同步雲端，刪除只清該網別的出席勾選紀錄。
+    預設女生置頂；按住 ⠿ 上下拖曳可調整順序，放開自動儲存。</p>
+    <div id="memList">
     ${members.length ? members.map((m, i) => `
-    <div class="member-manage-row">
+    <div class="member-manage-row" data-mem-row="${i}">
+      <button class="mem-drag-handle" data-mem-drag="${i}" type="button" aria-label="拖曳調整 ${esc(m.name)} 的順序" title="按住拖曳調整順序">⠿</button>
       <input type="text" data-mem-name="${i}" maxlength="30" value="${esc(m.name)}" aria-label="姓名">
       <select data-mem-gender="${i}" aria-label="性別">${genderOpts(m.gender)}</select>
       <select data-mem-level="${i}" aria-label="程度">${levelOpts(m.level)}</select>
       <button class="btn btn-small btn-teal" data-mem-save="${i}" type="button">💾 儲存</button>
       <button class="btn btn-small btn-danger" data-mem-delete="${i}" type="button">🗑️ 刪除</button>
     </div>`).join("") : `<p class="muted">${netLabel(net)}尚無名冊，可在下方批次匯入或手動新增。</p>`}
+    </div>
     <h4 style="margin:16px 0 6px">📋 批次匯入到${netLabel(net)}名冊</h4>
     <p class="muted">一行一人，可寫「姓名 性別」或「姓名,性別」（性別寫男／女），沒寫性別用下方預設；
     同名會更新性別／程度，新人會新增。例：<br>張聖翊 男<br>林冠旻 女</p>
@@ -1898,17 +1956,55 @@ function openSeasonMemberManager(net = "female") {
       toast(`已刪除 ${target.name}`);
       refresh();
     }));
+  // 拖曳排序（pointer events，滑鼠＋觸控皆可；把手 touch-action:none 避免拖曳時捲動 modal）
+  const memList = $("#memList");
+  if (memList) memList.querySelectorAll("[data-mem-drag]").forEach((handle) => {
+    handle.addEventListener("pointerdown", (e) => {
+      const row = handle.closest(".member-manage-row");
+      const rows = [...memList.querySelectorAll(".member-manage-row")];
+      const from = Number(row.dataset.memRow);
+      if (rows.length < 2 || Number.isNaN(from)) return;
+      e.preventDefault();
+      let target = from;
+      const startY = e.clientY;
+      row.classList.add("dragging");
+      try { handle.setPointerCapture(e.pointerId); } catch { /* 舊瀏覽器略過 */ }
+      const onMove = (ev) => {
+        row.style.transform = `translateY(${ev.clientY - startY}px)`;
+        target = from;
+        rows.forEach((r, i) => {
+          if (i === from) return;
+          const rect = r.getBoundingClientRect();
+          const center = rect.top + rect.height / 2;
+          if (i > from && ev.clientY > center) target = Math.max(target, i);
+          if (i < from && ev.clientY < center) target = Math.min(target, i);
+        });
+        rows.forEach((r, i) => r.classList.toggle("drag-target", i === target && i !== from));
+      };
+      const onUp = () => {
+        handle.removeEventListener("pointermove", onMove);
+        row.classList.remove("dragging");
+        row.style.transform = "";
+        rows.forEach((r) => r.classList.remove("drag-target"));
+        if (target !== from) {
+          const list = seasonMembers(net);
+          reorderMembers(list, from, target);
+          saveSeasonMembers(net, list);
+          toast("順序已儲存");
+        }
+        refresh();
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp, { once: true });
+      handle.addEventListener("pointercancel", onUp, { once: true });
+    });
+  });
   $("#memBatchBtn").addEventListener("click", () => {
     const parsed = parseMemberLines($("#memBatchText").value,
       $("#memBatchGender").value, $("#memBatchLevel").value);
     if (!parsed.length) { toast("沒有可匯入的名單，請檢查格式"); return; }
     const list = seasonMembers(net);
-    let added = 0, updated = 0;
-    parsed.forEach((x) => {
-      const exist = list.find((m) => m.name === x.name);
-      if (exist) { exist.gender = x.gender; exist.level = x.level; updated++; }
-      else { list.push(x); added++; }
-    });
+    const { added, updated } = mergeMembersOrdered(list, parsed);
     saveSeasonMembers(net, list);
     toast(`已匯入${netLabel(net)}名冊：新增 ${added} 人、更新 ${updated} 人（共 ${list.length} 人）`);
     refresh();
@@ -1917,7 +2013,7 @@ function openSeasonMemberManager(net = "female") {
     const name = $("#memNewName").value.trim();
     if (!validName(name)) return;
     const list = seasonMembers(net);
-    list.push({ name, gender: $("#memNewGender").value, level: $("#memNewLevel").value });
+    insertMemberOrdered(list, { name, gender: $("#memNewGender").value, level: $("#memNewLevel").value });
     saveSeasonMembers(net, list);
     toast(`已新增 ${name} 到${netLabel(net)}名冊`);
     refresh();
@@ -2042,12 +2138,8 @@ function openTeams(session) {
         $("#seasonGender").value, $("#seasonLevel").value);
       if (!parsed.length) { toast("沒有可匯入的姓名"); return; }
       const list = seasonMembers(session.netType);
-      parsed.forEach((x) => {
-        const exist = list.find((m) => m.name === x.name);
-        if (exist) { exist.gender = x.gender; exist.level = x.level; }
-        else list.push(x);
-        checked.add(x.name); excluded.delete(x.name);
-      });
+      mergeMembersOrdered(list, parsed);
+      parsed.forEach((x) => { checked.add(x.name); excluded.delete(x.name); });
       saveSeasonMembers(session.netType, list);
       saveCheckedCloud(session, checked, excluded);
       toast(`已匯入 ${parsed.length} 人到${netLabel(session.netType)}名冊並勾選出席`);
