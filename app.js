@@ -1722,6 +1722,7 @@ function renderSeasonView() {
   }
   if (isTourney) renderTournamentView();
   if (!isSeason) return;
+  renderSeasonCalendar();
 
   const adminBox = $("#seasonAdmin");
   if (isAdmin()) {
@@ -3846,4 +3847,57 @@ function subscribeTournament() {
     state.tourneyPrivate = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     renderSeasonView();
   }, () => { /* 非管理者讀不到別人的聯絡方式是正常現象 */ });
+}
+
+/* ---------- 季費行事曆 ---------- */
+function renderSeasonCalendar() {
+  const box = $("#seasonCalendarBox");
+  if (!box) return;
+  if (!state.seasonCalMonth) {
+    const now = new Date();
+    state.seasonCalMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+  }
+  const y = state.seasonCalMonth.getFullYear(), m = state.seasonCalMonth.getMonth();
+  const firstDow = new Date(y, m, 1).getDay();
+  const days = new Date(y, m + 1, 0).getDate();
+  const p2 = (n) => String(n).padStart(2, "0");
+  const dateKey = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  const todayStr = dateKey(new Date());
+  const byDate = {};
+  const add = (dateStr, label, cls, id) => {
+    (byDate[dateStr] = byDate[dateStr] || []).push({ label, cls, id });
+  };
+  state.seasonTerms.filter((t) => isAdmin() || t.status !== "draft").forEach((t) => {
+    const regStart = new Date(t.startISO); regStart.setHours(0,0,0,0);
+    const regEnd = new Date(t.deadlineISO); regEnd.setHours(0,0,0,0);
+    for (let d = new Date(regStart); d <= regEnd; d.setDate(d.getDate() + 1)) {
+      const key = dateKey(d);
+      const label = key === dateKey(regStart) ? `📝 ${t.title} 報名開始`
+        : key === dateKey(regEnd) ? `⏰ ${t.title} 報名截止`
+        : `📝 ${t.title} 報名中`;
+      add(key, label, key === dateKey(regEnd) ? "deadline" : "reg", t.id);
+    }
+  });
+  let cells = WEEK.map((w) => `<div class="cal-dow">${w}</div>`).join("");
+  for (let i = 0; i < firstDow; i++) cells += `<div class="cal-cell empty-cell"></div>`;
+  for (let d = 1; d <= days; d++) {
+    const dateStr = `${y}-${p2(m + 1)}-${p2(d)}`;
+    const list = byDate[dateStr] || [];
+    cells += `<div class="cal-cell ${dateStr === todayStr ? "today" : ""}">
+      <span class="cal-day">${d}</span>
+      ${list.map((e) => `<span class="cal-event tourney-${e.cls}">${esc(e.label)}</span>`).join("")}
+    </div>`;
+  }
+  box.innerHTML = `
+    <div class="cal-head">
+      <button class="btn btn-small" data-scal-nav="-1" type="button">‹ 上月</button>
+      <strong>${y} 年 ${m + 1} 月</strong>
+      <button class="btn btn-small" data-scal-nav="1" type="button">下月 ›</button>
+    </div>
+    <div class="cal-grid">${cells}</div>
+    <p class="muted">📝 季費報名期間・⏰ 報名截止。</p>`;
+  box.querySelectorAll("[data-scal-nav]").forEach((b) => b.addEventListener("click", () => {
+    state.seasonCalMonth = new Date(y, m + Number(b.dataset.scalNav), 1);
+    renderSeasonCalendar();
+  }));
 }
