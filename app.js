@@ -3697,6 +3697,7 @@ function openTourneySchedule(t) {
       <div class="form-actions">
         <button class="btn" id="tSchedCopy" type="button">📋 複製賽程文字</button>
         <button class="btn" id="tSchedPng" type="button">🖼️ 下載賽程圖 PNG</button>
+        <button class="btn btn-teal" id="tSchedAiPrompt" type="button">🤖 複製 AI 繪圖指令</button>
         <button class="btn btn-primary" id="tSchedAnnounce" type="button">📢 發到公告欄</button>
       </div>`;
     $("#tSchedCopy").addEventListener("click", async () => {
@@ -3705,6 +3706,17 @@ function openTourneySchedule(t) {
     });
     $("#tSchedPng").addEventListener("click", () =>
       downloadTourneyTextImage(`${t.title} 賽程`, `${formatLabel}\n${text}`, `賽程圖-${t.title}.png`));
+    $("#tSchedAiPrompt").addEventListener("click", async () => {
+      const members = draw ? draw.groups.map((g, i) => `第 ${i + 1} 組：${g.map((m) => m.name).join("、")}`).join("\n") : "";
+      const prompt = `請幫我製作一張排球會內賽賽程圖（直式海報，繁體中文，文字要清晰正確，不要亂碼）。\n\n` +
+        `比賽名稱：${t.title}\n比賽日期：${t.matchStartDate || ""}${t.matchEndDate && t.matchEndDate !== t.matchStartDate ? " 至 " + t.matchEndDate : ""}\n地點：${t.location || ""}\n賽制：${formatLabel}（共 ${count} 隊）\n\n` +
+        (members ? `分組名單：\n${members}\n\n` : "") +
+        `賽程內容（請完整照抄，不要增減場次）：\n${text}\n\n` +
+        `設計風格：可愛簡潔，深藍色背景（#1e40af）加淡白圓點，黃色（#facc15）圓角頁首放比賽名稱，白色圓角卡片放賽程，` +
+        `每輪次分區清楚、對戰組合用膠囊標籤呈現，排球元素裝飾，整體簡單明瞭、適合貼 LINE 群組公告。`;
+      await navigator.clipboard.writeText(prompt);
+      toast("AI 繪圖指令已複製，貼給 AI 即可");
+    });
     $("#tSchedAnnounce").addEventListener("click", () =>
       tourneyAnnouncementForm(null, { title: `${t.title} 賽程（${formatLabel}）`, body: text }));
   };
