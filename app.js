@@ -21,6 +21,7 @@ const state = {
   seasonTerms: [],       // 季別招募 {id,title,netType,capacity,feeMale,feeFemale,location,scheduleDesc,status,nextSeq,startISO,deadlineISO}
   seasonPublic: [],      // 季費報名公開名單 {id,termId,uid,name,gender,level,seq}
   seasonPrivate: [],     // 季費報名聯絡方式（只有本人或管理者拿得到）
+  hiddenSignups: [],     // 私下報名（管理員限定，公開名單不顯示）
   announcements: [],     // 公告欄 {id,title,body,createdAtISO}（新到舊）
   seasonTabPublic: null, // 季費頁籤是否公開可見（settings/season_tab）；null=載入中，先不顯示頁籤避免關閉時閃現
   dropinTabPublic: null, // 臨打頁籤是否公開可見（settings/dropin_tab）；null=載入中，先不顯示頁籤避免關閉時閃現
@@ -56,9 +57,13 @@ function termNetText(term) { return term.netType ? netLabel(term.netType) : "網
 function signupsOf(sessionId) {
   return state.publicSignups.filter((s) => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq);
 }
+function effectiveCapacity(session) {
+  return Math.max(0, session.capacity - (session.hiddenCount || 0));
+}
 function roster(session) {
   const all = signupsOf(session.id);
-  return { confirmed: all.slice(0, session.capacity), waitlist: all.slice(session.capacity), all };
+  const cap = effectiveCapacity(session);
+  return { confirmed: all.slice(0, cap), waitlist: all.slice(cap), all };
 }
 function isPast(session) {
   return new Date(`${session.date}T${session.endTime || "23:59"}:00`) < new Date();
@@ -257,6 +262,11 @@ function subscribeSignups() {
   const q = state.user.isAdmin
     ? F.query(F.collection(db, "signups_private"), F.where("sessionId", "in", ids))
     : F.query(F.collection(db, "signups_private"), F.where("uid", "in", [state.user.uid, ...[1,2,3,4,5].map((n) => state.user.uid + "-g" + n)]));
+  if (state.user.isAdmin) {
+    F.onSnapshot(F.query(F.collection(db, "hidden_signups"), F.where("sessionId", "in", ids)),
+      (snap) => { state.hiddenSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() })); render(); },
+      () => {});
+  }
   unsubPrivate = F.onSnapshot(q, (snap) => {
     state.privateSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     render();
@@ -470,6 +480,7 @@ function sessionCard(session) {
       ${isAdmin() ? `
         <button class="btn ${session.status === "open" ? "" : "btn-teal"}" data-act="toggle-open" data-id="${session.id}">${session.status === "open" ? "🔒 關閉報名" : "🔓 開放報名"}</button>
         <button class="btn" data-act="manual" data-id="${session.id}">➕ 手動加人</button>
+        <button class="btn" data-act="hidden" data-id="${session.id}">🙈 隱藏加人${session.hiddenCount ? `（${session.hiddenCount}）` : ""}</button>
         <button class="btn" data-act="edit-session" data-id="${session.id}">✏️ 編輯場次</button>
         <button class="btn" data-act="export" data-id="${session.id}">📄 匯出名單 CSV</button>
         <button class="btn" data-act="signin-sheet" data-id="${session.id}">🖊️ 匯出簽到表</button>
@@ -528,6 +539,7 @@ function rosterHTML(session) {
     ${feeStats}
     <h4>正式名單（${confirmed.length}／${session.capacity}）</h4>
     ${confirmed.length ? `<ol>${confirmed.map(row).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
+    ${isAdmin() && state.hiddenSignups.some((h) => h.sessionId === session.id) ? `<h4>🙈 私下報名（公開不顯示）</h4><ol>${state.hiddenSignups.filter((h) => h.sessionId === session.id).map((h) => `<li>${esc(h.name)} <span class="tag ${h.gender === "female" ? "f" : "m"}">${h.gender === "female" ? "女" : "男"}</span>${h.level ? ` <span class="tag">${esc(h.level)}</span>` : ""}</li>`).join("")}</ol>` : ""}
     <h4>候補名單（${waitlist.length}）</h4>
     ${waitlist.length ? `<ol>${waitlist.map(row).join("")}</ol>` : `<p class="muted">目前沒有候補</p>`}
   </div>`;
@@ -992,6 +1004,7 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "signin-sheet") await openSigninSheet(session);
     else if (act === "ai-announce") aiAnnounce(session);
     else if (act === "teams") openTeams(session);
+    else if (act === "hidden") openHidden(session);
     else if (act === "vacancy") await copyVacancyText(session);
     else if (act === "announce-img") downloadAnnouncementImage(session);
     else if (act === "share-line") {
@@ -1470,7 +1483,8 @@ function seasonTermCard(term) {
     <div class="roster">
       <h4>正式名單（${confirmed.length}／${term.capacity}）</h4>
       ${confirmed.length ? `<ol>${confirmed.map((x) => row(x, false)).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
-      <h4>候補名單（${waitlist.length}）</h4>
+      ${isAdmin() && state.hiddenSignups.some((h) => h.sessionId === session.id) ? `<h4>🙈 私下報名（公開不顯示）</h4><ol>${state.hiddenSignups.filter((h) => h.sessionId === session.id).map((h) => `<li>${esc(h.name)} <span class="tag ${h.gender === "female" ? "f" : "m"}">${h.gender === "female" ? "女" : "男"}</span>${h.level ? ` <span class="tag">${esc(h.level)}</span>` : ""}</li>`).join("")}</ol>` : ""}
+    <h4>候補名單（${waitlist.length}）</h4>
       ${waitlist.length ? `<ol>${waitlist.map((x) => row(x, true)).join("")}</ol>` : `<p class="muted">目前沒有候補</p>`}
     </div>
   </article>`;
@@ -2818,4 +2832,56 @@ function appendLinks(text, prefix) {
   if (fb) out += `\n●粉絲專頁：${FB_LINK}`;
   if (line) out += `\n●LINE 社群：${LINE_COMMUNITY_LINK}`;
   return out;
+}
+
+/* ---------- 私下報名（隱藏加人） ---------- */
+async function syncHiddenCount(session) {
+  const count = state.hiddenSignups.filter((h) => h.sessionId === session.id).length;
+  session.hiddenCount = count;
+  if (!DEMO) {
+    const { F, db } = fb;
+    await F.updateDoc(F.doc(db, "sessions", session.id), { hiddenCount: count, updatedAt: F.serverTimestamp() });
+  }
+  render();
+}
+function openHidden(session) {
+  const list = state.hiddenSignups.filter((h) => h.sessionId === session.id);
+  openModal("🙈 私下報名（公開不顯示）", `
+    <p class="muted">這裡加的人會佔正式名額，但公開名單看不到姓名；公開缺額會自動扣除。</p>
+    ${list.length ? `<ol>${list.map((h) => `<li>${esc(h.name)}（${h.gender === "female" ? "女" : "男"}・${esc(h.level || "中階")}）
+      <button class="btn btn-small btn-danger" data-hidden-del="${h.id}">移除</button></li>`).join("")}</ol>` : `<p class="muted">目前沒有私下報名</p>`}
+    <form id="hiddenForm">
+      <div class="field"><label>姓名</label><input name="name" required maxlength="30"></div>
+      <div class="field"><label>性別</label><div class="radio-row">
+        <label><input type="radio" name="gender" value="female">女</label>
+        <label><input type="radio" name="gender" value="male" checked>男</label></div></div>
+      <div class="field"><label>程度</label><div class="radio-row">
+        ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${l === "中階" ? "checked" : ""}>${l}</label>`).join("")}</div></div>
+      <div class="form-actions"><button type="button" class="btn" data-close>關閉</button>
+      <button type="submit" class="btn btn-primary">加入</button></div>
+    </form>`);
+  $("#modalBody [data-close]").addEventListener("click", closeModal);
+  $("#modalBody").querySelectorAll("[data-hidden-del]").forEach((b) =>
+    b.addEventListener("click", async () => {
+      const h = state.hiddenSignups.find((x) => x.id === b.dataset.hiddenDel);
+      if (!confirm(`移除私下報名 ${h.name}？`)) return;
+      if (!DEMO) { const { F, db } = fb; await F.deleteDoc(F.doc(db, "hidden_signups", h.id)); }
+      state.hiddenSignups = state.hiddenSignups.filter((x) => x.id !== h.id);
+      await syncHiddenCount(session); openHidden(session);
+    }));
+  $("#hiddenForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    const data = { sessionId: session.id, name: fd.get("name").trim(), gender: fd.get("gender"), level: fd.get("level") };
+    try {
+      if (DEMO) state.hiddenSignups.push({ id: "hidden-" + Date.now(), ...data });
+      else {
+        const { F, db } = fb;
+        const ref = await F.addDoc(F.collection(db, "hidden_signups"), { ...data, createdAt: F.serverTimestamp() });
+        state.hiddenSignups.push({ id: ref.id, ...data });
+      }
+      await syncHiddenCount(session);
+      toast("已加入私下報名"); openHidden(session);
+    } catch (err) { toast("加入失敗：" + err.message); }
+  });
 }

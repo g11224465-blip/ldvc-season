@@ -17,7 +17,7 @@ service cloud.firestore {
     function validSession(d) {
       return d.keys().hasOnly(['title','date','startTime','endTime','location','netType',
               'capacity','feeMale','feeFemale','formatDesc','note','status','deadlineTs',
-              'nextSeq','createdAt','updatedAt','createdBy'])
+              'nextSeq','createdAt','updatedAt','createdBy','hiddenCount'])
         && str(d.title, 60) && str(d.date, 10) && str(d.startTime, 5) && str(d.endTime, 5)
         && str(d.location, 60) && d.netType in ['female','male']
         && d.capacity is int && d.capacity >= 0 && d.capacity <= 100
@@ -26,7 +26,8 @@ service cloud.firestore {
         && str(d.formatDesc, 120) && str(d.note, 300)
         && d.status in ['open','closed','draft']
         && d.deadlineTs is timestamp
-        && d.nextSeq is int && d.nextSeq >= 1;
+        && d.nextSeq is int && d.nextSeq >= 1
+        && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100));
     }
 
     // 場次：所有人可讀；只有管理者可建立/編輯/刪除。
@@ -78,6 +79,11 @@ service cloud.firestore {
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
 
+    // 私下報名：只有管理者可讀寫，公開名單不顯示。
+    match /hidden_signups/{docId} {
+      allow read, write: if isAdmin();
+    }
+
     // 季費固定成員名冊：只有管理者可讀寫（雲端同步）。
     match /season_members/{docId} {
       allow read, write: if isAdmin();
@@ -87,7 +93,7 @@ service cloud.firestore {
     // 例外：球友報名時的交易只能把 nextSeq 加 1（取號），且季別須開放且在報名期間內。
     function validTerm(d) {
       return d.keys().hasOnly(['title','netType','capacity','feeMale','feeFemale','location','scheduleDesc','status',
-              'startTs','deadlineTs','nextSeq','createdAt','updatedAt','createdBy'])
+              'startTs','deadlineTs','nextSeq','createdAt','updatedAt','createdBy','hiddenCount'])
         && str(d.title, 60)
         && d.netType in ['female','male']
         && d.capacity is int && d.capacity >= 0 && d.capacity <= 100
@@ -96,7 +102,8 @@ service cloud.firestore {
         && str(d.location, 60) && str(d.scheduleDesc, 120)
         && d.status in ['open','closed','draft']
         && d.startTs is timestamp && d.deadlineTs is timestamp
-        && d.nextSeq is int && d.nextSeq >= 1;
+        && d.nextSeq is int && d.nextSeq >= 1
+        && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100));
     }
     match /season_terms/{termId} {
       allow read: if true;
