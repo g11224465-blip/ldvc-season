@@ -3279,8 +3279,15 @@ function renderTourneyCalendar() {
     (byDate[dateStr] = byDate[dateStr] || []).push({ label, cls, id: t.id });
   };
   state.tournaments.filter((t) => isAdmin() || t.status !== "draft").forEach((t) => {
-    add(dateKey(new Date(t.startISO)), `📝 ${t.title} 報名開始`, "reg", t);
-    add(dateKey(new Date(t.deadlineISO)), `⏰ ${t.title} 報名截止`, "deadline", t);
+    const regStart = new Date(t.startISO); regStart.setHours(0,0,0,0);
+    const regEnd = new Date(t.deadlineISO); regEnd.setHours(0,0,0,0);
+    for (let d = new Date(regStart); d <= regEnd; d.setDate(d.getDate() + 1)) {
+      const key = dateKey(d);
+      const label = key === dateKey(regStart) ? `📝 ${t.title} 報名開始`
+        : key === dateKey(regEnd) ? `⏰ ${t.title} 報名截止`
+        : `📝 ${t.title} 報名中`;
+      add(key, label, key === dateKey(regEnd) ? "deadline" : "reg", t);
+    }
     if (t.matchStartDate) {
       const start = new Date(t.matchStartDate + "T00:00:00");
       const end = new Date((t.matchEndDate || t.matchStartDate) + "T00:00:00");
@@ -3312,7 +3319,7 @@ function renderTourneyCalendar() {
       <button class="btn btn-small" data-tcal-nav="1" type="button">下月 ›</button>
     </div>
     <div class="cal-grid">${cells}</div>
-    <p class="muted">📝 報名開始・⏰ 報名截止・🏆 比賽日（開始／期間／結束）。點日期跳到該比賽卡片。</p>`;
+    <p class="muted">📝 報名期間・⏰ 報名截止・🏆 比賽日（開始／期間／結束）。點日期跳到該比賽卡片。</p>`;
   box.querySelectorAll("[data-tcal-nav]").forEach((b) => b.addEventListener("click", () => {
     state.tournCalMonth = new Date(y, m + Number(b.dataset.tcalNav), 1);
     renderTourneyCalendar();
