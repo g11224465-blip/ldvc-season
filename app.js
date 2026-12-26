@@ -2916,7 +2916,12 @@ function downloadAnnouncementImage(session) {
 }
 async function exportBackup() {
   const data = { exportedAt: new Date().toISOString(), sessions: state.sessions,
-    publicSignups: state.publicSignups, privateSignups: isAdmin() ? state.privateSignups : [] };
+    publicSignups: state.publicSignups, privateSignups: isAdmin() ? state.privateSignups : [],
+    seasonTerms: state.seasonTerms, seasonPublicSignups: state.seasonPublic,
+    seasonPrivateSignups: isAdmin() ? state.seasonPrivate : [],
+    tournaments: state.tournaments, tournamentPublicSignups: state.tourneyPublic,
+    tournamentPrivateSignups: isAdmin() ? state.tourneyPrivate : [],
+    tournamentAnnouncements: state.tourneyAnnouncements };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
