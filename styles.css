@@ -174,7 +174,7 @@ main h2, .toolbar h2{color:#fff}
 .view-tabs{display:flex;gap:10px;margin:18px 0 16px;flex-wrap:wrap;background:#fff;padding:10px;border-radius:20px;box-shadow:0 4px 14px rgba(0,0,0,.18)}
 .view-tabs[hidden]{display:none}
 .view-tab{flex:1;min-width:150px;padding:14px 16px;font-size:17px;font-weight:800;background:#eef2ff;color:#475569;border:2px solid #c7d2fe;border-radius:14px}
-.view-tab.active{background:#1e40af;border-color:#1e40af;color:#fff;box-shadow:0 3px 10px rgba(30,64,175,.45)}
+.view-tab.active{background:#16a34a;border-color:#16a34a;color:#fff;box-shadow:0 3px 10px rgba(22,163,74,.45)}
 .season-card{margin-bottom:16px}
 .season-card h2{margin:0 0 8px;font-size:18px}
 .season-identity-ok{border-left:6px solid #22c55e}
