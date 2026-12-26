@@ -3023,6 +3023,23 @@ function myTourneySignup(tid) {
   return state.tourneyPublic.find((x) => x.tournamentId === tid && x.uid === state.user.uid) || null;
 }
 function tourneyPrivateOf(id) { return state.tourneyPrivate.find((x) => x.id === id) || null; }
+/* 會內賽身分收費：member 季費/排委會會員免費、nonmember 非會員收卡片男女費用、join 現場入會 500 元。
+   舊報名無 memberType 視為 nonmember。 */
+const JOIN_FEE = 500;
+const JOIN_FORM_URL = "https://docs.google.com/forms/d/e/1FAIpQLSd6oBHpVLVg5FjQDd5JgSHSIG0Oh3qrwCqqua_idCHyOE2krw/viewform";
+const MEMBER_TYPE_LABEL = { member: "會員免費", nonmember: "非會員", join: "現場入會" };
+function tourneyMemberType(priv) {
+  return ["member", "nonmember", "join"].includes(priv?.memberType) ? priv.memberType : "nonmember";
+}
+function tourneyFeeFor(t, signup) {
+  const type = tourneyMemberType(tourneyPrivateOf(signup.id));
+  if (type === "member") return 0;
+  if (type === "join") return JOIN_FEE;
+  return feeOf(t, signup.gender);
+}
+function tourneyFeeText(t) {
+  return `會員免費／非會員女 ${t.feeFemale}・男 ${t.feeMale} 元／現場入會 ${JOIN_FEE} 元`;
+}
 function canSeeTournamentTab() {
   if (isAdmin()) return true;
   if (DEMO) return localStorage.getItem("ldvc-tournament-tab-visible") === "1";
@@ -3046,7 +3063,7 @@ async function opToggleTournamentTab() {
   renderSeasonView();
   return next;
 }
-async function opTourneySignup(t, { name, gender, level, contact, note }, manualUid = null) {
+async function opTourneySignup(t, { name, gender, level, contact, note, memberType }, manualUid = null) {
   if (!canSeeTournamentTab()) throw new Error("會內賽報名目前未開放");
   const uid = manualUid || state.user.uid;
   const id = `${t.id}_${uid}`;
@@ -3054,7 +3071,7 @@ async function opTourneySignup(t, { name, gender, level, contact, note }, manual
     if (state.tourneyPublic.some((x) => x.id === id)) throw new Error("你已經報名這場會內賽了");
     const seq = t.nextSeq; t.nextSeq += 1;
     state.tourneyPublic.push({ id, tournamentId: t.id, uid, name, gender, seq });
-    state.tourneyPrivate.push({ id, tournamentId: t.id, uid, contact, note, level, paid: false, payLast5: "" });
+    state.tourneyPrivate.push({ id, tournamentId: t.id, uid, contact, note, level, memberType: memberType || "nonmember", paid: false, payLast5: "" });
     demoPersist(); renderSeasonView();
     return seq;
   }
@@ -3075,6 +3092,7 @@ async function opTourneySignup(t, { name, gender, level, contact, note }, manual
     tx.set(pubRef, { tournamentId: t.id, uid, name, gender, seq,
       createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
     tx.set(privRef, { tournamentId: t.id, uid, contact, note, level: level || "中階",
+      memberType: memberType || "nonmember",
       email: (state.user && state.user.email) || "",
       createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
     tx.update(tRef, { nextSeq: seq + 1 });
@@ -3093,10 +3111,10 @@ async function opTourneyCancel(signup) {
   batch.delete(F.doc(db, "tournament_signups_private", signup.id));
   await batch.commit();
 }
-async function opTourneyUpdate(signup, { name, gender, level, contact, note }) {
+async function opTourneyUpdate(signup, { name, gender, level, contact, note, memberType }) {
   if (DEMO) {
     Object.assign(signup, { name, gender });
-    const p = tourneyPrivateOf(signup.id); if (p) Object.assign(p, { contact, note, level });
+    const p = tourneyPrivateOf(signup.id); if (p) Object.assign(p, { contact, note, level, memberType: memberType || "nonmember" });
     demoPersist(); renderSeasonView(); return;
   }
   const { F, db } = fb;
@@ -3104,7 +3122,8 @@ async function opTourneyUpdate(signup, { name, gender, level, contact, note }) {
   batch.update(F.doc(db, "tournament_signups_public", signup.id),
     { name, gender, updatedAt: F.serverTimestamp() });
   batch.update(F.doc(db, "tournament_signups_private", signup.id),
-    { contact, note, level: level || "中階", updatedAt: F.serverTimestamp() });
+    { contact, note, level: level || "中階", memberType: memberType || "nonmember",
+      updatedAt: F.serverTimestamp() });
   await batch.commit();
 }
 async function opSaveTournament(data, existingId = null) {
@@ -3398,14 +3417,15 @@ function tourneyCard(t) {
     return `<li class="${isMine ? "mine" : ""}">
       <span class="row-actions">
         ${isMine || isAdmin() ? `<button class="btn btn-small" data-tourney-edit-signup="${esc(x.id)}" type="button">編輯</button>` : ""}
-        ${isMine ? `<button class="btn btn-small" data-tourney-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
+        ${isMine && tourneyMemberType(priv) !== "member" ? `<button class="btn btn-small" data-tourney-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
         ${isMine ? `<button class="btn btn-small btn-danger" data-tourney-cancel="${esc(x.id)}" type="button">取消我的報名</button>`
           : isAdmin() ? `<button class="btn btn-small btn-danger" data-tourney-remove="${esc(x.id)}" type="button">移除</button>` : ""}
       </span>
-      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}${isAdmin() && priv ? ` <span class="tag">${MEMBER_TYPE_LABEL[tourneyMemberType(priv)]}</span>` : ""}
       ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
-      <div class="checks"><label><input type="checkbox" data-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${feeOf(t, x.gender)} 元）</label>
-      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
+      ${tourneyMemberType(priv) === "member" ? `<div class="checks"><span class="tag">🎫 會員免費</span></div>`
+        : `<div class="checks"><label><input type="checkbox" data-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${tourneyFeeFor(t, x)} 元）</label>
+      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>`}` : ""}
     </li>`;
   };
   return `<article class="card session-card" id="tournament-${t.id}">
@@ -3416,7 +3436,7 @@ function tourneyCard(t) {
     </div>
     <div class="session-meta">
       地點：${esc(t.location)}<br>
-      費用：${feeText(t)}<br>
+      費用：${tourneyFeeText(t)}<br>
       報名期間：${fmtDateTime(t.startISO)} ～ ${fmtDateTime(t.deadlineISO)}<br>
       比賽日期：${t.matchStartDate ? fmtDate(t.matchStartDate) : "—"}${t.matchEndDate && t.matchEndDate !== t.matchStartDate ? ` ～ ${fmtDate(t.matchEndDate)}` : ""}
       ${t.note ? `<br>備註：${esc(t.note)}` : ""}
@@ -3454,16 +3474,23 @@ function tourneySignupForm(t, existing = null, manual = false) {
   const { confirmed } = tourneyRoster(t);
   const full = !existing && confirmed.length >= t.capacity;
   openModal(existing ? "編輯會內賽報名" : manual ? "手動加人（會內賽）" : "會內賽報名", `
-  <p class="muted">${esc(t.title)}・${esc(t.location)}・費用 ${feeText(t)}
+  <p class="muted">${esc(t.title)}・${esc(t.location)}・費用 ${tourneyFeeText(t)}
   ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
   <form id="tourneySignupForm">
     <div class="field"><label>姓名（公開名單顯示）</label>
       <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
-    <div class="field"><label>性別（決定費用）</label>
+    <div class="field"><label>性別（非會員費用）</label>
       <div class="radio-row">
-        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（${t.feeFemale} 元）</label>
-        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（${t.feeMale} 元）</label>
+        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（非會員 ${t.feeFemale} 元）</label>
+        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（非會員 ${t.feeMale} 元）</label>
       </div></div>
+    <div class="field"><label>身分（決定收費，只有管理者看得到）</label>
+      <div class="radio-row">
+        <label><input type="radio" name="memberType" value="member" ${tourneyMemberType(priv) === "member" && existing ? "checked" : ""}>🎫 季費會員／排委會會員（免費）</label>
+        <label><input type="radio" name="memberType" value="nonmember" ${!existing || tourneyMemberType(priv) === "nonmember" ? "checked" : ""}>非會員（女 ${t.feeFemale}／男 ${t.feeMale} 元）</label>
+        <label><input type="radio" name="memberType" value="join" ${existing && tourneyMemberType(priv) === "join" ? "checked" : ""}>現場入會（入會費 ${JOIN_FEE} 元）</label>
+      </div>
+      <p class="muted">現場入會請先填 <a href="${JOIN_FORM_URL}" target="_blank" rel="noopener">📝 加入羅東排委會員表單</a>，入會費 ${JOIN_FEE} 元可匯款回報末五碼或現場繳。</p></div>
     <div class="field"><label>程度（抽籤分組參考，不公開）</label>
       <div class="radio-row">
         ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
@@ -3482,7 +3509,8 @@ function tourneySignupForm(t, existing = null, manual = false) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const data = { name: fd.get("name").trim(), gender: fd.get("gender"),
-      level: fd.get("level") || "中階", contact: fd.get("contact").trim(), note: fd.get("note").trim() };
+      level: fd.get("level") || "中階", contact: fd.get("contact").trim(), note: fd.get("note").trim(),
+      memberType: fd.get("memberType") || "nonmember" };
     const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
     try {
       if (existing) { await opTourneyUpdate(existing, data); toast("已更新會內賽報名資料"); }
@@ -4086,11 +4114,11 @@ function tourneyCalEvent(t) {
     const endStr = `${endDay.getFullYear()}-${p2(endDay.getMonth() + 1)}-${p2(endDay.getDate())}`;
     return { title: `🏆 會內賽：${t.title}`, start: t.matchStartDate, end: endStr, allDay: true,
       location: t.location,
-      details: `費用：${feeText(t)}\n報名截止：${fmtDateTime(t.deadlineISO)}\n報名頁：${pageLink("#tournament")}` };
+      details: `費用：${tourneyFeeText(t)}\n報名截止：${fmtDateTime(t.deadlineISO)}\n報名頁：${pageLink("#tournament")}` };
   }
   const end = new Date(t.deadlineISO);
   return { title: `🏆 會內賽報名截止：${t.title}`, start: new Date(end.getTime() - 3600000), end,
-    location: t.location, details: `費用：${feeText(t)}\n報名頁：${pageLink("#tournament")}` };
+    location: t.location, details: `費用：${tourneyFeeText(t)}\n報名頁：${pageLink("#tournament")}` };
 }
 const tourneyCalUrl = (t) => genericCalUrl(tourneyCalEvent(t));
 const downloadTourneyICS = (t) => downloadGenericICS({ ...tourneyCalEvent(t),
@@ -4099,13 +4127,13 @@ function tourneyShareText(t) {
   const { confirmed } = tourneyRoster(t);
   const remaining = Math.max(0, t.capacity - confirmed.length);
   const when = t.matchStartDate ? `比賽 ${fmtDate(t.matchStartDate)}${t.matchEndDate && t.matchEndDate !== t.matchStartDate ? "～" + fmtDate(t.matchEndDate) : ""}` : `報名截止 ${fmtDateTime(t.deadlineISO)}`;
-  return `🏆 會內賽 ${t.title} ${when} @${t.location} 費用：${feeText(t)} 缺額${remaining}名，報名：${pageLink("#tournament")}`;
+  return `🏆 會內賽 ${t.title} ${when} @${t.location} 費用：${tourneyFeeText(t)} 缺額${remaining}名，報名：${pageLink("#tournament")}`;
 }
 function tourneyVacancyText(t) {
   const { confirmed } = tourneyRoster(t);
   const remaining = Math.max(0, t.capacity - confirmed.length);
   return remaining
-    ? `🏆 會內賽 ${t.title} 還缺 ${remaining} 名，${t.matchStartDate ? "比賽 " + fmtDate(t.matchStartDate) : ""} @${t.location}，費用：${feeText(t)}，${fmtDateTime(t.deadlineISO)} 報名截止，歡迎報名！${pageLink("#tournament")}`
+    ? `🏆 會內賽 ${t.title} 還缺 ${remaining} 名，${t.matchStartDate ? "比賽 " + fmtDate(t.matchStartDate) : ""} @${t.location}，費用：${tourneyFeeText(t)}，${fmtDateTime(t.deadlineISO)} 報名截止，歡迎報名！${pageLink("#tournament")}`
     : `🏆 會內賽 ${t.title} 已額滿，可排候補：${pageLink("#tournament")}`;
 }
 async function opTogglePrivateGeneric(collection, signupId, field, value) {
@@ -4122,7 +4150,7 @@ function alignedRosterModal({ title, meta, confirmed, waitlist, capacity, privOf
   const feeStats = (() => {
     if (!isAdmin()) return "";
     let due = 0, got = 0; const unpaid = [];
-    confirmed.forEach((s) => { const f = feeFor(s); due += f;
+    confirmed.forEach((s) => { const f = feeFor(s); if (f <= 0) return; due += f;
       if (privOf(s.id)?.paid) got += f; else unpaid.push(s.name); });
     return `<p class="muted">💰 應收 ${due} 元・已收 ${got} 元・未收 ${due - got} 元
       ${unpaid.length ? `<button class="btn btn-small" id="alignedCopyUnpaid" type="button">複製未繳名單</button>` : ""}
@@ -4136,12 +4164,12 @@ function alignedRosterModal({ title, meta, confirmed, waitlist, capacity, privOf
     ${waitlist.length ? `<ol>${waitlist.map(rowHTML).join("")}</ol>` : `<p class="muted">目前沒有候補</p>`}
   </div>`);
   $("#alignedCopyUnpaid")?.addEventListener("click", async () => {
-    const names = confirmed.filter((s) => !privOf(s.id)?.paid).map((s) => s.name);
+    const names = confirmed.filter((s) => feeFor(s) > 0 && !privOf(s.id)?.paid).map((s) => s.name);
     await navigator.clipboard.writeText(`🏐 ${title} 尚未繳費：${names.join("、")}，請記得繳費喔，謝謝！`);
     toast("未繳名單已複製");
   });
   $("#alignedReconcile")?.addEventListener("click", async () => {
-    const targets = confirmed.filter((s) => { const p = privOf(s.id); return p && !p.paid && p.payLast5; });
+    const targets = confirmed.filter((s) => { const p = privOf(s.id); return feeFor(s) > 0 && p && !p.paid && p.payLast5; });
     if (!targets.length) { toast("沒有已回報末五碼的未繳者"); return; }
     if (!confirm(`將 ${targets.length} 位已回報末五碼者標記已繳費？`)) return;
     for (const s of targets) await opTogglePrivateGeneric(collection, s.id, "paid", true);
@@ -4189,17 +4217,18 @@ function showTourneyRoster(t) {
     return `<li class="${isMine ? "mine" : ""}">
       <span class="row-actions">
         ${isMine || isAdmin() ? `<button class="btn btn-small" data-m-tourney-edit="${esc(x.id)}" type="button">編輯</button>` : ""}
-        ${isMine ? `<button class="btn btn-small" data-m-tourney-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
+        ${isMine && tourneyMemberType(priv) !== "member" ? `<button class="btn btn-small" data-m-tourney-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
       </span>
-      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}${isAdmin() && priv ? ` <span class="tag">${MEMBER_TYPE_LABEL[tourneyMemberType(priv)]}</span>` : ""}
       ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
-      <div class="checks"><label><input type="checkbox" data-m-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${feeOf(t, x.gender)} 元）</label>
-      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
+      ${tourneyMemberType(priv) === "member" ? `<div class="checks"><span class="tag">🎫 會員免費</span></div>`
+        : `<div class="checks"><label><input type="checkbox" data-m-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${tourneyFeeFor(t, x)} 元）</label>
+      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>`}` : ""}
     </li>`;
   };
   alignedRosterModal({ title: t.title, confirmed, waitlist, capacity: t.capacity,
-    meta: `${esc(t.title)}・${esc(t.location)}・費用 ${feeText(t)}${t.matchStartDate ? "・比賽 " + fmtDate(t.matchStartDate) : ""}`,
-    privOf: tourneyPrivateOf, feeFor: (s) => feeOf(t, s.gender),
+    meta: `${esc(t.title)}・${esc(t.location)}・費用 ${tourneyFeeText(t)}${t.matchStartDate ? "・比賽 " + fmtDate(t.matchStartDate) : ""}`,
+    privOf: tourneyPrivateOf, feeFor: (s) => tourneyFeeFor(t, s),
     collection: "tournament_signups_private", rowHTML, refresh: () => showTourneyRoster(t) });
   $("#modalBody").querySelectorAll("[data-m-tourney-paid]").forEach((cb) =>
     cb.addEventListener("change", async () => {
@@ -4224,13 +4253,13 @@ function tourneyAnnounceText(t) {
 (1)比賽日期：${match}
 (2)地點：${t.location || ""}
 (3)員額：${t.capacity}位（6人一組抽籤分組）
-(4)費用：女${t.feeFemale}元／男${t.feeMale}元
+(4)費用：季費會員／羅東排委會會員免費；非會員女${t.feeFemale}元／男${t.feeMale}元；也可選擇現場入會（入會費${JOIN_FEE}元＋常年會費0元），會員可自動通關參與會內辦理的各項賽事（鎮長盃、會內賽、年終賽）、以優惠價格參與活動（排球季打優惠價、周邊商品優惠）、免費參加年末餐敘。入會表單：${JOIN_FORM_URL}
 (5)報名時間：
 ⏰${d(t.startISO)}－${d(t.deadlineISO)}截止，額滿候補
 報名網址：
 ${location.origin}${location.pathname}#tournament
 ${t.note ? `(6)備註：${t.note}\n` : ""}⚠️⚠️⚠️注意事項⚠️⚠️⚠️
-(1)報名成功需完成繳費（匯款後回報帳號末5碼或私訊粉專），經確認後始完成報名。
+(1)非會員與現場入會者報名成功需完成繳費（匯款後回報帳號末5碼或私訊粉專，現場入會也可現場繳），經確認後始完成報名；季費會員／排委會會員免費。
 (2)請務必同意遵守場地使用規範。
 (3)活動最終解釋權力歸本會所有。
 (4)如有任何疑慮，歡迎私訊粉專。`;

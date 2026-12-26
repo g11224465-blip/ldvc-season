@@ -284,12 +284,13 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['tournamentId','uid','contact','note','level','email','paid','payLast5','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['tournamentId','uid','contact','note','level','email','paid','payLast5','memberType','createdAt','updatedAt'])
         && signupId == request.resource.data.tournamentId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
         && str(request.resource.data.note, 200)
         && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階'])
+        && (!('memberType' in request.resource.data) || request.resource.data.memberType in ['member','nonmember','join'])
         && str(request.resource.data.email, 120)
         && (request.resource.data.email == ''
           || (request.auth.token.email != null
@@ -300,10 +301,11 @@ service cloud.firestore {
         && (isAdmin() || tournamentWindowOpen(request.resource.data, false));
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','payLast5','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','payLast5','memberType','updatedAt'])
           && str(request.resource.data.contact, 60)
           && str(request.resource.data.note, 200)
           && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5))
+          && (!('memberType' in request.resource.data) || request.resource.data.memberType in ['member','nonmember','join'])
           && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階']));
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
