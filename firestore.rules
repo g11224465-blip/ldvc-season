@@ -161,7 +161,7 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['termId','uid','contact','note','level','email','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['termId','uid','contact','note','level','email','paid','payLast5','createdAt','updatedAt'])
         && signupId == request.resource.data.termId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
@@ -171,13 +171,16 @@ service cloud.firestore {
         && (request.resource.data.email == ''
           || (request.auth.token.email != null
             && normEmail(request.resource.data.email) == normEmail(request.auth.token.email)))
+        && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5))
+        && (isAdmin() || !('paid' in request.resource.data) || request.resource.data.paid == false)
         && request.resource.data.createdAt == request.time
         && (isAdmin() || termWindowOpen(request.resource.data, false));
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','payLast5','updatedAt'])
           && str(request.resource.data.contact, 60)
           && str(request.resource.data.note, 200)
+          && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5))
           && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階']));
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
@@ -281,7 +284,7 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['tournamentId','uid','contact','note','level','email','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['tournamentId','uid','contact','note','level','email','paid','payLast5','createdAt','updatedAt'])
         && signupId == request.resource.data.tournamentId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
@@ -291,13 +294,16 @@ service cloud.firestore {
         && (request.resource.data.email == ''
           || (request.auth.token.email != null
             && normEmail(request.resource.data.email) == normEmail(request.auth.token.email)))
+        && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5))
+        && (isAdmin() || !('paid' in request.resource.data) || request.resource.data.paid == false)
         && request.resource.data.createdAt == request.time
         && (isAdmin() || tournamentWindowOpen(request.resource.data, false));
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','payLast5','updatedAt'])
           && str(request.resource.data.contact, 60)
           && str(request.resource.data.note, 200)
+          && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5))
           && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階']));
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);

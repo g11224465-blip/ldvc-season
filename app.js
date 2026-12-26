@@ -1359,7 +1359,7 @@ async function opSeasonSignup(term, { name, gender, level, contact, note }, manu
     if (state.seasonPublic.some((x) => x.id === id)) throw new Error("你已經報名這一季了");
     const seq = term.nextSeq; term.nextSeq += 1;
     state.seasonPublic.push({ id, termId: term.id, uid, name, gender, seq });
-    state.seasonPrivate.push({ id, termId: term.id, uid, contact, note, level });
+    state.seasonPrivate.push({ id, termId: term.id, uid, contact, note, level, paid: false, payLast5: "" });
     demoPersist(); renderSeasonView();
     return seq;
   }
@@ -1503,11 +1503,14 @@ function seasonTermCard(term) {
     return `<li class="${isMine ? "mine" : ""}">
       <span class="row-actions">
         ${isMine || isAdmin() ? `<button class="btn btn-small" data-term-edit-signup="${esc(x.id)}" type="button">編輯</button>` : ""}
+        ${isMine ? `<button class="btn btn-small" data-term-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
         ${isMine ? `<button class="btn btn-small btn-danger" data-term-cancel="${esc(x.id)}" type="button">取消我的報名</button>`
           : isAdmin() ? `<button class="btn btn-small btn-danger" data-term-remove="${esc(x.id)}" type="button">移除</button>` : ""}
       </span>
-      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>
-      ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>` : ""}
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
+      <div class="checks"><label><input type="checkbox" data-term-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（會員價 ${feeOf(normalizeTerm(term), x.gender)} 元）</label>
+      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
     </li>`;
   };
   return `<article class="card session-card" id="season-term-${term.id}">
@@ -1529,6 +1532,11 @@ function seasonTermCard(term) {
       ${remaining > 0 ? `・缺額 ${remaining} 名` : `・<span class="wait">候補 ${waitlist.length} 名</span>`}</div>
     <div class="session-actions">
       ${open && !mine ? `<button class="btn btn-primary" data-term-signup="${term.id}" type="button">👥 我要報名這一季</button>` : ""}
+      <button class="btn" data-term-roster="${term.id}" type="button">📋 查看名單</button>
+      <a class="btn" href="${termCalUrl(term)}" target="_blank" rel="noopener">📅 加入 Google 行事曆</a>
+      <button class="btn" data-term-ics="${term.id}" type="button">⬇️ 下載 ICS</button>
+      <button class="btn" data-term-share="${term.id}" type="button">💬 分享到 LINE</button>
+      ${isAdmin() ? `<button class="btn" data-term-vacancy="${term.id}" type="button">📢 複製催報文</button>` : ""}
       ${isAdmin() ? `
         <button class="btn" data-term-import="${term.id}" type="button">⬇️ 匯入季費名冊</button>
         <button class="btn" data-term-manual="${term.id}" type="button">➕ 手動加人</button>
@@ -1541,7 +1549,6 @@ function seasonTermCard(term) {
     <div class="roster">
       <h4>正式名單（${confirmed.length}／${term.capacity}）</h4>
       ${confirmed.length ? `<ol>${confirmed.map((x) => row(x, false)).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
-      ${isAdmin() && state.hiddenSignups.some((h) => h.sessionId === session.id) ? `<h4>🙈 私下報名（公開不顯示）</h4><ol>${state.hiddenSignups.filter((h) => h.sessionId === session.id).map((h) => `<li>${esc(h.name)} <span class="tag ${h.gender === "female" ? "f" : "m"}">${h.gender === "female" ? "女" : "男"}</span>${h.level ? ` <span class="tag">${esc(h.level)}</span>` : ""}</li>`).join("")}</ol>` : ""}
     <h4>候補名單（${waitlist.length}）</h4>
       ${waitlist.length ? `<ol>${waitlist.map((x) => row(x, true)).join("")}</ol>` : `<p class="muted">目前沒有候補</p>`}
     </div>
@@ -1800,6 +1807,19 @@ function renderSeasonView() {
   };
   bindAll("[data-term-cancel]", (b) => cancel(b, true));
   bindAll("[data-term-remove]", (b) => cancel(b, false));
+  bindAll("[data-term-roster]", (b) => showTermRoster(termOf(b.dataset.termRoster)));
+  bindAll("[data-term-ics]", (b) => downloadTermICS(termOf(b.dataset.termIcs)));
+  bindAll("[data-term-share]", (b) => shareLineText(termShareText(termOf(b.dataset.termShare))));
+  bindAll("[data-term-vacancy]", async (b) => {
+    await navigator.clipboard.writeText(termVacancyText(termOf(b.dataset.termVacancy)));
+    toast("催報文已複製");
+  });
+  bindAll("[data-term-pay]", (b) => openPayReport(b.dataset.termPay, "season_signups_private"));
+  $("#seasonTermList").querySelectorAll("[data-term-paid]").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      try { await opTogglePrivateGeneric("season_signups_private", cb.dataset.termPaid, "paid", cb.checked); }
+      catch (e) { toast("更新失敗：" + e.message); cb.checked = !cb.checked; }
+    }));
 }
 
 /* ---------- 季費名冊（女網／男網兩份） ---------- */
@@ -2327,7 +2347,7 @@ function openTeams(session) {
   });
 }
 
-function openPayReport(signupId) {
+function openPayReport(signupId, collection = "signups_private") {
   const info = window.PAY_INFO || "";
   openModal("回報繳費", `
     ${info ? `<p>繳費方式：<strong>${esc(info)}</strong></p>` : `<p class="muted">管理員尚未設定轉帳資訊，請現場繳費或洽管理員。</p>`}
@@ -2342,11 +2362,18 @@ function openPayReport(signupId) {
     e.preventDefault();
     const last5 = new FormData(e.target).get("last5").trim();
     try {
-      const { F, db } = fb;
-      await F.updateDoc(F.doc(db, "signups_private", signupId),
-        { payLast5: last5, updatedAt: F.serverTimestamp() });
+      if (DEMO) {
+        const arr = collection === "season_signups_private" ? state.seasonPrivate
+          : collection === "tournament_signups_private" ? state.tourneyPrivate : state.privateSignups;
+        const rec = arr.find((x) => x.id === signupId); if (rec) rec.payLast5 = last5;
+        demoPersist();
+      } else {
+        const { F, db } = fb;
+        await F.updateDoc(F.doc(db, collection, signupId),
+          { payLast5: last5, updatedAt: F.serverTimestamp() });
+      }
       toast("已回報，管理員核對後會標記已繳費");
-      closeModal();
+      closeModal(); renderSeasonView();
     } catch (err) { toast("回報失敗：" + err.message); }
   });
 }
@@ -3022,7 +3049,7 @@ async function opTourneySignup(t, { name, gender, level, contact, note }, manual
     if (state.tourneyPublic.some((x) => x.id === id)) throw new Error("你已經報名這場會內賽了");
     const seq = t.nextSeq; t.nextSeq += 1;
     state.tourneyPublic.push({ id, tournamentId: t.id, uid, name, gender, seq });
-    state.tourneyPrivate.push({ id, tournamentId: t.id, uid, contact, note, level });
+    state.tourneyPrivate.push({ id, tournamentId: t.id, uid, contact, note, level, paid: false, payLast5: "" });
     demoPersist(); renderSeasonView();
     return seq;
   }
@@ -3366,11 +3393,14 @@ function tourneyCard(t) {
     return `<li class="${isMine ? "mine" : ""}">
       <span class="row-actions">
         ${isMine || isAdmin() ? `<button class="btn btn-small" data-tourney-edit-signup="${esc(x.id)}" type="button">編輯</button>` : ""}
+        ${isMine ? `<button class="btn btn-small" data-tourney-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
         ${isMine ? `<button class="btn btn-small btn-danger" data-tourney-cancel="${esc(x.id)}" type="button">取消我的報名</button>`
           : isAdmin() ? `<button class="btn btn-small btn-danger" data-tourney-remove="${esc(x.id)}" type="button">移除</button>` : ""}
       </span>
       ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
-      ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>` : ""}
+      ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
+      <div class="checks"><label><input type="checkbox" data-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${feeOf(t, x.gender)} 元）</label>
+      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
     </li>`;
   };
   return `<article class="card session-card" id="tournament-${t.id}">
@@ -3391,6 +3421,11 @@ function tourneyCard(t) {
       ${remaining > 0 ? `・缺額 ${remaining} 名` : `・<span class="wait">候補 ${waitlist.length} 名</span>`}</div>
     <div class="session-actions">
       ${open && !mine ? `<button class="btn btn-primary" data-tourney-signup="${t.id}" type="button">🏆 我要報名會內賽</button>` : ""}
+      <button class="btn" data-tourney-roster="${t.id}" type="button">📋 查看名單</button>
+      <a class="btn" href="${tourneyCalUrl(t)}" target="_blank" rel="noopener">📅 加入 Google 行事曆</a>
+      <button class="btn" data-tourney-ics="${t.id}" type="button">⬇️ 下載 ICS</button>
+      <button class="btn" data-tourney-share="${t.id}" type="button">💬 分享到 LINE</button>
+      ${isAdmin() ? `<button class="btn" data-tourney-vacancy="${t.id}" type="button">📢 複製催報文</button>` : ""}
       ${isAdmin() ? `
         <button class="btn" data-tourney-draw="${t.id}" type="button">🎲 抽籤分組</button>
         <button class="btn" data-tourney-schedule="${t.id}" type="button">🗓️ 賽程圖</button>
@@ -3842,6 +3877,19 @@ function renderTournamentView() {
   };
   bindAll("[data-tourney-cancel]", (b) => cancel(b, true));
   bindAll("[data-tourney-remove]", (b) => cancel(b, false));
+  bindAll("[data-tourney-roster]", (b) => showTourneyRoster(tOf(b.dataset.tourneyRoster)));
+  bindAll("[data-tourney-ics]", (b) => downloadTourneyICS(tOf(b.dataset.tourneyIcs)));
+  bindAll("[data-tourney-share]", (b) => shareLineText(tourneyShareText(tOf(b.dataset.tourneyShare))));
+  bindAll("[data-tourney-vacancy]", async (b) => {
+    await navigator.clipboard.writeText(tourneyVacancyText(tOf(b.dataset.tourneyVacancy)));
+    toast("催報文已複製");
+  });
+  bindAll("[data-tourney-pay]", (b) => openPayReport(b.dataset.tourneyPay, "tournament_signups_private"));
+  $("#tournamentList").querySelectorAll("[data-tourney-paid]").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      try { await opTogglePrivateGeneric("tournament_signups_private", cb.dataset.tourneyPaid, "paid", cb.checked); }
+      catch (e) { toast("更新失敗：" + e.message); cb.checked = !cb.checked; }
+    }));
 }
 let unsubTourneyPub = null, unsubTourneyPriv = null, tourneySubscribedKey = "";
 function subscribeTournament() {
@@ -3964,4 +4012,193 @@ async function aiTermAnnounce(term) {
       toast("公告已複製");
     });
   } catch (err) { openModal("✨ AI 季費公告", `<p>抱歉，${esc(err.message)}</p>`); }
+}
+
+/* ---------- 季費／會內賽功能對齊（查看名單/行事曆/分享/催報/末五碼） ---------- */
+function shareLineText(text) {
+  const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  if (isMobile && navigator.share) navigator.share({ title: "羅東排委會季租活動", text }).catch(() => {});
+  else window.open("https://line.me/R/share?text=" + encodeURIComponent(text), "_blank");
+}
+const pageLink = (hash) => `${location.origin}${location.pathname}${hash}`;
+const calStamp = (d) => {
+  const p2 = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}T${p2(d.getHours())}${p2(d.getMinutes())}00`;
+};
+const calDay = (dateStr) => dateStr.replace(/-/g, "");
+function genericCalUrl({ title, start, end, allDay, location: loc, details }) {
+  const dates = allDay ? `${calDay(start)}/${calDay(end)}` : `${calStamp(start)}/${calStamp(end)}`;
+  const params = new URLSearchParams({ action: "TEMPLATE", text: title, dates, ctz: "Asia/Taipei",
+    location: loc || "", details: details || "" });
+  return "https://calendar.google.com/calendar/render?" + params.toString();
+}
+function downloadGenericICS({ uid, title, start, end, allDay, location: loc, details, filename }) {
+  const escIcs = (s) => String(s || "").replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
+  const dt = (label, v) => allDay ? `${label};VALUE=DATE:${calDay(v)}` : `${label};TZID=Asia/Taipei:${calStamp(v)}`;
+  const ics = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//ldvc-season//volleyball-signup//ZH",
+    "BEGIN:VEVENT", `UID:${uid}@ldvc-season`, dt("DTSTART", start), dt("DTEND", end),
+    `SUMMARY:${escIcs(title)}`, `LOCATION:${escIcs(loc)}`, `DESCRIPTION:${escIcs(details)}`,
+    "END:VEVENT", "END:VCALENDAR"].join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar;charset=utf-8" }));
+  a.download = filename; a.click(); URL.revokeObjectURL(a.href);
+}
+/* 季費：行事曆事件＝報名截止提醒（截止前 1 小時），說明含活動時間與費用 */
+function termCalEvent(term) {
+  const end = new Date(term.deadlineISO);
+  return { title: `👥 季費報名截止：${term.title}`, start: new Date(end.getTime() - 3600000), end,
+    location: term.location,
+    details: `活動：${term.scheduleDesc || "—"}\n季費：${termFeeText(term)}\n報名期間：${fmtDateTime(term.startISO)} ～ ${fmtDateTime(term.deadlineISO)}\n報名頁：${pageLink("#season")}` };
+}
+const termCalUrl = (term) => genericCalUrl(termCalEvent(term));
+const downloadTermICS = (term) => downloadGenericICS({ ...termCalEvent(term),
+  uid: `term-${term.id}`, filename: `季費報名截止-${term.title}.ics` });
+function termShareText(term) {
+  const { confirmed } = seasonRoster(term);
+  const remaining = Math.max(0, term.capacity - confirmed.length);
+  return `👥 季費會員報名 ${term.title}（${termNetText(term)}）${term.scheduleDesc || ""} @${term.location} 季費：${termFeeText(term)} 缺額${remaining}名，報名截止 ${fmtDateTime(term.deadlineISO)}，報名：${pageLink("#season")}`;
+}
+function termVacancyText(term) {
+  const { confirmed } = seasonRoster(term);
+  const remaining = Math.max(0, term.capacity - confirmed.length);
+  return remaining
+    ? `👥 ${term.title}（${termNetText(term)}）季費招募還缺 ${remaining} 名，${term.scheduleDesc || ""} @${term.location}，季費：${termFeeText(term)}，${fmtDateTime(term.deadlineISO)} 截止，歡迎報名！${pageLink("#season")}`
+    : `👥 ${term.title}（${termNetText(term)}）季費招募已額滿，可排候補：${pageLink("#season")}`;
+}
+/* 會內賽：行事曆事件＝比賽日（全天），無比賽日則用報名截止提醒 */
+function tourneyCalEvent(t) {
+  if (t.matchStartDate) {
+    const endDay = new Date((t.matchEndDate || t.matchStartDate) + "T00:00:00");
+    endDay.setDate(endDay.getDate() + 1);
+    const p2 = (n) => String(n).padStart(2, "0");
+    const endStr = `${endDay.getFullYear()}-${p2(endDay.getMonth() + 1)}-${p2(endDay.getDate())}`;
+    return { title: `🏆 會內賽：${t.title}`, start: t.matchStartDate, end: endStr, allDay: true,
+      location: t.location,
+      details: `費用：${feeText(t)}\n報名截止：${fmtDateTime(t.deadlineISO)}\n報名頁：${pageLink("#tournament")}` };
+  }
+  const end = new Date(t.deadlineISO);
+  return { title: `🏆 會內賽報名截止：${t.title}`, start: new Date(end.getTime() - 3600000), end,
+    location: t.location, details: `費用：${feeText(t)}\n報名頁：${pageLink("#tournament")}` };
+}
+const tourneyCalUrl = (t) => genericCalUrl(tourneyCalEvent(t));
+const downloadTourneyICS = (t) => downloadGenericICS({ ...tourneyCalEvent(t),
+  uid: `tourney-${t.id}`, filename: `會內賽-${t.title}.ics` });
+function tourneyShareText(t) {
+  const { confirmed } = tourneyRoster(t);
+  const remaining = Math.max(0, t.capacity - confirmed.length);
+  const when = t.matchStartDate ? `比賽 ${fmtDate(t.matchStartDate)}${t.matchEndDate && t.matchEndDate !== t.matchStartDate ? "～" + fmtDate(t.matchEndDate) : ""}` : `報名截止 ${fmtDateTime(t.deadlineISO)}`;
+  return `🏆 會內賽 ${t.title} ${when} @${t.location} 費用：${feeText(t)} 缺額${remaining}名，報名：${pageLink("#tournament")}`;
+}
+function tourneyVacancyText(t) {
+  const { confirmed } = tourneyRoster(t);
+  const remaining = Math.max(0, t.capacity - confirmed.length);
+  return remaining
+    ? `🏆 會內賽 ${t.title} 還缺 ${remaining} 名，${t.matchStartDate ? "比賽 " + fmtDate(t.matchStartDate) : ""} @${t.location}，費用：${feeText(t)}，${fmtDateTime(t.deadlineISO)} 報名截止，歡迎報名！${pageLink("#tournament")}`
+    : `🏆 會內賽 ${t.title} 已額滿，可排候補：${pageLink("#tournament")}`;
+}
+async function opTogglePrivateGeneric(collection, signupId, field, value) {
+  if (DEMO) {
+    const arr = collection === "season_signups_private" ? state.seasonPrivate : state.tourneyPrivate;
+    const rec = arr.find((x) => x.id === signupId); if (rec) rec[field] = value;
+    demoPersist(); renderSeasonView(); return;
+  }
+  const { F, db } = fb;
+  await F.updateDoc(F.doc(db, collection, signupId), { [field]: value, updatedAt: F.serverTimestamp() });
+}
+/* 名單彈窗（比照臨打 showRoster）：繳費統計、未繳名單、一鍵核對末五碼 */
+function alignedRosterModal({ title, meta, confirmed, waitlist, capacity, privOf, feeFor, collection, rowHTML, refresh }) {
+  const feeStats = (() => {
+    if (!isAdmin()) return "";
+    let due = 0, got = 0; const unpaid = [];
+    confirmed.forEach((s) => { const f = feeFor(s); due += f;
+      if (privOf(s.id)?.paid) got += f; else unpaid.push(s.name); });
+    return `<p class="muted">💰 應收 ${due} 元・已收 ${got} 元・未收 ${due - got} 元
+      ${unpaid.length ? `<button class="btn btn-small" id="alignedCopyUnpaid" type="button">複製未繳名單</button>` : ""}
+      <button class="btn btn-small" id="alignedReconcile" type="button">✅ 一鍵核對末五碼</button></p>`;
+  })();
+  openModal("報名名單", `<div class="roster">
+    <p class="muted">${meta}</p>${feeStats}
+    <h4>正式名單（${confirmed.length}／${capacity}）</h4>
+    ${confirmed.length ? `<ol>${confirmed.map(rowHTML).join("")}</ol>` : `<p class="muted">尚無人報名</p>`}
+    <h4>候補名單（${waitlist.length}）</h4>
+    ${waitlist.length ? `<ol>${waitlist.map(rowHTML).join("")}</ol>` : `<p class="muted">目前沒有候補</p>`}
+  </div>`);
+  $("#alignedCopyUnpaid")?.addEventListener("click", async () => {
+    const names = confirmed.filter((s) => !privOf(s.id)?.paid).map((s) => s.name);
+    await navigator.clipboard.writeText(`🏐 ${title} 尚未繳費：${names.join("、")}，請記得繳費喔，謝謝！`);
+    toast("未繳名單已複製");
+  });
+  $("#alignedReconcile")?.addEventListener("click", async () => {
+    const targets = confirmed.filter((s) => { const p = privOf(s.id); return p && !p.paid && p.payLast5; });
+    if (!targets.length) { toast("沒有已回報末五碼的未繳者"); return; }
+    if (!confirm(`將 ${targets.length} 位已回報末五碼者標記已繳費？`)) return;
+    for (const s of targets) await opTogglePrivateGeneric(collection, s.id, "paid", true);
+    toast(`已核對 ${targets.length} 位`); refresh();
+  });
+}
+function showTermRoster(term) {
+  const { confirmed, waitlist } = seasonRoster(term);
+  const rowHTML = (x) => {
+    const priv = seasonPrivateOf(x.id);
+    const isMine = state.user && x.uid === state.user.uid;
+    return `<li class="${isMine ? "mine" : ""}">
+      <span class="row-actions">
+        ${isMine || isAdmin() ? `<button class="btn btn-small" data-m-term-edit="${esc(x.id)}" type="button">編輯</button>` : ""}
+        ${isMine ? `<button class="btn btn-small" data-m-term-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
+      </span>
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
+      <div class="checks"><label><input type="checkbox" data-m-term-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（會員價 ${feeOf(normalizeTerm(term), x.gender)} 元）</label>
+      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
+    </li>`;
+  };
+  alignedRosterModal({ title: term.title, confirmed, waitlist, capacity: term.capacity,
+    meta: `${esc(term.title)}・${termNetText(term)}・${esc(term.scheduleDesc || "")}・${esc(term.location)}・季費 ${termFeeText(term)}`,
+    privOf: seasonPrivateOf, feeFor: (s) => feeOf(normalizeTerm(term), s.gender),
+    collection: "season_signups_private", rowHTML, refresh: () => showTermRoster(term) });
+  $("#modalBody").querySelectorAll("[data-m-term-paid]").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      try { await opTogglePrivateGeneric("season_signups_private", cb.dataset.mTermPaid, "paid", cb.checked); }
+      catch (e) { toast("更新失敗：" + e.message); cb.checked = !cb.checked; }
+    }));
+  $("#modalBody").querySelectorAll("[data-m-term-pay]").forEach((b) =>
+    b.addEventListener("click", () => openPayReport(b.dataset.mTermPay, "season_signups_private")));
+  $("#modalBody").querySelectorAll("[data-m-term-edit]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const x = state.seasonPublic.find((s) => s.id === b.dataset.mTermEdit);
+      seasonSignupForm(term, x);
+    }));
+}
+function showTourneyRoster(t) {
+  const { confirmed, waitlist } = tourneyRoster(t);
+  const rowHTML = (x) => {
+    const priv = tourneyPrivateOf(x.id);
+    const isMine = state.user && x.uid === state.user.uid;
+    return `<li class="${isMine ? "mine" : ""}">
+      <span class="row-actions">
+        ${isMine || isAdmin() ? `<button class="btn btn-small" data-m-tourney-edit="${esc(x.id)}" type="button">編輯</button>` : ""}
+        ${isMine ? `<button class="btn btn-small" data-m-tourney-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
+      </span>
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
+      <div class="checks"><label><input type="checkbox" data-m-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${feeOf(t, x.gender)} 元）</label>
+      ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
+    </li>`;
+  };
+  alignedRosterModal({ title: t.title, confirmed, waitlist, capacity: t.capacity,
+    meta: `${esc(t.title)}・${esc(t.location)}・費用 ${feeText(t)}${t.matchStartDate ? "・比賽 " + fmtDate(t.matchStartDate) : ""}`,
+    privOf: tourneyPrivateOf, feeFor: (s) => feeOf(t, s.gender),
+    collection: "tournament_signups_private", rowHTML, refresh: () => showTourneyRoster(t) });
+  $("#modalBody").querySelectorAll("[data-m-tourney-paid]").forEach((cb) =>
+    cb.addEventListener("change", async () => {
+      try { await opTogglePrivateGeneric("tournament_signups_private", cb.dataset.mTourneyPaid, "paid", cb.checked); }
+      catch (e) { toast("更新失敗：" + e.message); cb.checked = !cb.checked; }
+    }));
+  $("#modalBody").querySelectorAll("[data-m-tourney-pay]").forEach((b) =>
+    b.addEventListener("click", () => openPayReport(b.dataset.mTourneyPay, "tournament_signups_private")));
+  $("#modalBody").querySelectorAll("[data-m-tourney-edit]").forEach((b) =>
+    b.addEventListener("click", () => {
+      const x = state.tourneyPublic.find((s) => s.id === b.dataset.mTourneyEdit);
+      tourneySignupForm(t, x);
+    }));
 }
