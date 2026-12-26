@@ -1009,12 +1009,17 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "ics") downloadICS(session);
     else if (act === "announce") {
       const text = announcement(session);
-      openModal("LINE 公告文", `<div class="announce-box">${esc(text)}</div>
+      openModal("LINE 公告文", `<div class="announce-box" id="announcePreview">${esc(text)}</div>
+        ${linkOptionsHTML("ann")}
         <div class="form-actions"><button class="btn" data-close>關閉</button>
         <button class="btn btn-teal" id="copyAnnounce">複製公告</button></div>`);
+      const refreshAnn = () => { $("#announcePreview").textContent = appendLinks(text, "ann"); };
+      $("#annFb").addEventListener("change", refreshAnn);
+      $("#annLine").addEventListener("change", refreshAnn);
+      refreshAnn();
       $("#modalBody [data-close]").addEventListener("click", closeModal);
       $("#copyAnnounce").addEventListener("click", async () => {
-        try { await navigator.clipboard.writeText(text); toast("公告已複製，貼到 LINE 即可"); }
+        try { await navigator.clipboard.writeText(appendLinks(text, "ann")); toast("公告已複製，貼到 LINE 即可"); }
         catch (e) { toast("複製失敗，請長按選取文字複製"); }
       });
     }
@@ -2635,11 +2640,14 @@ function aiAnnounce(session) {
   openModal("AI 公告文案", `
     <p class="muted">勾選要寫進公告的場次（預設當天全部）：</p>
     <div style="max-height:40vh;overflow:auto;margin-bottom:12px">${checks}</div>
+    ${linkOptionsHTML("aiAnn")}
     <div class="form-actions"><button class="btn btn-primary" id="aiAnnounceGo">生成公告</button></div>`);
   $("#aiAnnounceGo").addEventListener("click", async () => {
     const ids = [...document.querySelectorAll(".ai-session-check:checked")].map((c) => c.value);
     if (!ids.length) { toast("請至少勾選一場"); return; }
     const chosen = state.sessions.filter((s) => ids.includes(s.id));
+    const wantFb = $("#aiAnnFb")?.checked, wantLine = $("#aiAnnLine")?.checked;
+    localStorage.setItem("ldvc-announce-links", JSON.stringify({ fb: !!wantFb, line: !!wantLine }));
     openModal("AI 公告文案", `<p class="muted">生成中…</p>`);
     try {
       const detail = chosen.map((s) => {
@@ -2651,8 +2659,11 @@ function aiAnnounce(session) {
       const text = await callAi("announce", { context:
         `共 ${chosen.length} 場:\n${detail}\n報名連結:${location.origin}${location.pathname}\n` +
         `請把這些場次寫在同一則公告裡,每場分段列出日期時間、網別、缺額和費用。` });
+      let finalText = text;
+      if (wantFb) finalText += `\n●粉絲專頁：${FB_LINK}`;
+      if (wantLine) finalText += `\n●LINE 社群：${LINE_COMMUNITY_LINK}`;
       openModal("AI 公告文案", `
-        <textarea id="aiAnnounceText" rows="14" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
+        <textarea id="aiAnnounceText" rows="14" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(finalText)}</textarea>
         <div class="form-actions"><button class="btn btn-primary" id="aiAnnounceCopy">複製公告</button></div>`);
       $("#aiAnnounceCopy").addEventListener("click", async () => {
         await navigator.clipboard.writeText($("#aiAnnounceText").value);
@@ -2762,3 +2773,21 @@ function noShowCount(name) {
 }
 
 $("#backupBtn")?.addEventListener("click", exportBackup);
+
+const FB_LINK = "https://www.facebook.com/yilanLDVC";
+const LINE_COMMUNITY_LINK = "https://reurl.cc/Rz36yg";
+function linkOptionsHTML(prefix) {
+  const pref = JSON.parse(localStorage.getItem("ldvc-announce-links") || '{"fb":true,"line":true}');
+  return `<div style="display:flex;gap:16px;margin:10px 0;flex-wrap:wrap">
+    <label><input type="checkbox" id="${prefix}Fb" ${pref.fb ? "checked" : ""}> 放入粉絲專頁連結</label>
+    <label><input type="checkbox" id="${prefix}Line" ${pref.line ? "checked" : ""}> 放入 LINE 社群連結</label></div>`;
+}
+function appendLinks(text, prefix) {
+  const fb = document.querySelector(`#${prefix}Fb`)?.checked;
+  const line = document.querySelector(`#${prefix}Line`)?.checked;
+  localStorage.setItem("ldvc-announce-links", JSON.stringify({ fb: !!fb, line: !!line }));
+  let out = text;
+  if (fb) out += `\n●粉絲專頁：${FB_LINK}`;
+  if (line) out += `\n●LINE 社群：${LINE_COMMUNITY_LINK}`;
+  return out;
+}
