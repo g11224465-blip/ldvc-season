@@ -2733,45 +2733,57 @@ async function copyVacancyText(session) {
   toast("催報文已複製");
 }
 function downloadAnnouncementImage(session) {
-  const { confirmed } = roster(session);
-  const remaining = Math.max(0, session.capacity - confirmed.length);
-  const c = document.createElement("canvas"); c.width = 1080; c.height = 1080;
+  const daySessions = state.sessions.filter((s) => s.date === session.date)
+    .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  const n = daySessions.length;
+  const cardH = n > 1 ? 330 : 560;
+  const height = 300 + n * (cardH + 30) + 190;
+  const c = document.createElement("canvas"); c.width = 1080; c.height = height;
   const x = c.getContext("2d");
   const rr = (a,b,w,h,r) => { x.beginPath(); x.roundRect(a,b,w,h,r); };
-  // 底：深藍 + 淡圓點
-  x.fillStyle = "#1e40af"; x.fillRect(0,0,1080,1080);
+  x.fillStyle = "#1e40af"; x.fillRect(0,0,1080,height);
   x.fillStyle = "rgba(255,255,255,0.12)";
-  for (let i=0;i<10;i++) for (let j=0;j<10;j++) { x.beginPath(); x.arc(60+i*110+(j%2)*50, 60+j*110, 14, 0, 7); x.fill(); }
-  // 黃色圓角頁首
+  for (let i=0;i<10;i++) for (let j=0;j<Math.ceil(height/110);j++) { x.beginPath(); x.arc(60+i*110+(j%2)*50, 60+j*110, 14, 0, 7); x.fill(); }
   x.fillStyle = "#facc15"; rr(60,60,960,190,60); x.fill();
   x.fillStyle = "#1e3a8a"; x.textAlign = "center";
   x.font = "bold 72px 'Microsoft JhengHei',sans-serif";
   x.fillText("🏐 羅東排委會季租活動", 540, 180);
-  // 白色資訊卡
-  x.fillStyle = "#ffffff"; rr(90,300,900,560,56); x.fill();
-  x.fillStyle = session.netType === "female" ? "#eab308" : "#2563eb";
-  rr(340,345,400,110,55); x.fill();
-  x.fillStyle = session.netType === "female" ? "#713f12" : "#ffffff";
-  x.font = "bold 64px 'Microsoft JhengHei',sans-serif";
-  x.fillText(netLabel(session.netType) + "臨打", 540, 422);
-  x.fillStyle = "#1e3a8a";
-  x.font = "bold 92px 'Microsoft JhengHei',sans-serif";
-  x.fillText(fmtDate(session.date), 540, 585);
-  x.font = "58px 'Microsoft JhengHei',sans-serif"; x.fillStyle = "#334155";
-  x.fillText(`🕐 ${session.startTime}–${session.endTime}`, 540, 690);
-  x.fillText(`📍 ${session.location}`, 540, 780);
-  // 缺額泡泡
-  x.fillStyle = remaining ? "#facc15" : "#fee2e2"; rr(290,895,500,115,58); x.fill();
-  x.fillStyle = remaining ? "#713f12" : "#991b1b";
-  x.font = "bold 60px 'Microsoft JhengHei',sans-serif";
-  x.fillText(remaining ? `✨ 缺額 ${remaining} 名 ✨` : "已額滿・候補中", 540, 972);
+  daySessions.forEach((s, idx) => {
+    const { confirmed } = roster(s);
+    const remaining = Math.max(0, s.capacity - confirmed.length);
+    const top = 300 + idx * (cardH + 30);
+    x.fillStyle = "#ffffff"; rr(90, top, 900, cardH, 56); x.fill();
+    x.fillStyle = s.netType === "female" ? "#eab308" : "#2563eb";
+    rr(340, top + 35, 400, 100, 50); x.fill();
+    x.fillStyle = s.netType === "female" ? "#713f12" : "#ffffff";
+    x.font = "bold 58px 'Microsoft JhengHei',sans-serif";
+    x.fillText(netLabel(s.netType) + "臨打", 540, top + 105);
+    x.fillStyle = "#1e3a8a";
+    x.font = `bold ${n > 1 ? 64 : 92}px 'Microsoft JhengHei',sans-serif`;
+    x.fillText(fmtDate(s.date), 540, top + (n > 1 ? 215 : 285));
+    x.font = `${n > 1 ? 46 : 58}px 'Microsoft JhengHei',sans-serif`; x.fillStyle = "#334155";
+    x.fillText(`🕐 ${s.startTime}–${s.endTime}　📍 ${s.location}`, 540, top + (n > 1 ? 290 : 390));
+    if (n === 1) {
+      x.fillStyle = remaining ? "#facc15" : "#fee2e2"; rr(290, top + 435, 500, 100, 50); x.fill();
+      x.fillStyle = remaining ? "#713f12" : "#991b1b";
+      x.font = "bold 54px 'Microsoft JhengHei',sans-serif";
+      x.fillText(remaining ? `✨ 缺額 ${remaining} 名 ✨` : "已額滿・候補中", 540, top + 503);
+    } else {
+      x.fillStyle = remaining ? "#b45309" : "#991b1b";
+      x.font = "bold 44px 'Microsoft JhengHei',sans-serif";
+      // 缺額文字併入卡片右上
+      x.textAlign = "right";
+      x.fillText(remaining ? `缺額 ${remaining} 名` : "額滿候補", 940, top + 95);
+      x.textAlign = "center";
+    }
+  });
   x.fillStyle = "rgba(255,255,255,0.85)"; x.font = "36px sans-serif";
-  x.fillText("g11224465-blip.github.io/ldvc-season", 540, 1055);
+  x.fillText("g11224465-blip.github.io/ldvc-season", 540, height - 45);
   const a = document.createElement("a");
   a.href = c.toDataURL("image/png");
-  a.download = `公告圖-${session.date}-${session.netType}.png`;
+  a.download = `公告圖-${session.date}${n > 1 ? "-全日" : "-" + session.netType}.png`;
   a.click();
-  toast("公告圖已下載");
+  toast(n > 1 ? `已生成當日 ${n} 場公告圖` : "公告圖已下載");
 }
 async function exportBackup() {
   const data = { exportedAt: new Date().toISOString(), sessions: state.sessions,
