@@ -93,7 +93,7 @@ service cloud.firestore {
     // 例外：球友報名時的交易只能把 nextSeq 加 1（取號），且季別須開放且在報名期間內。
     function validTerm(d) {
       return d.keys().hasOnly(['title','netType','capacity','feeMale','feeFemale','location','scheduleDesc','status',
-              'startTs','deadlineTs','nextSeq','createdAt','updatedAt','createdBy','hiddenCount','seasonCount','seasonDeduct'])
+              'startTs','deadlineTs','nextSeq','createdAt','updatedAt','createdBy','hiddenCount','seasonCount','seasonDeduct','feeFemaleNonMember','feeMaleNonMember'])
         && str(d.title, 60)
         && d.netType in ['female','male']
         && d.capacity is int && d.capacity >= 0 && d.capacity <= 100
@@ -105,7 +105,9 @@ service cloud.firestore {
         && d.nextSeq is int && d.nextSeq >= 1
         && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100))
         && (!('seasonCount' in d) || (d.seasonCount is int && d.seasonCount >= 0 && d.seasonCount <= 100))
-        && (!('seasonDeduct' in d) || d.seasonDeduct is bool);
+        && (!('seasonDeduct' in d) || d.seasonDeduct is bool)
+        && (!('feeFemaleNonMember' in d) || (d.feeFemaleNonMember is int && d.feeFemaleNonMember >= 0 && d.feeFemaleNonMember <= 100000))
+        && (!('feeMaleNonMember' in d) || (d.feeMaleNonMember is int && d.feeMaleNonMember >= 0 && d.feeMaleNonMember <= 100000));
     }
     match /season_terms/{termId} {
       allow read: if true;

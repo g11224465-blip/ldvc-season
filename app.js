@@ -58,7 +58,12 @@ function normalizeTerm(term = {}) {
     feeFemale: term.feeFemale ?? legacyFee,
     feeMale: term.feeMale ?? legacyFee };
 }
-function termFeeText(term) { return feeText(normalizeTerm(term)); }
+function termFeeText(term) {
+  const t = normalizeTerm(term);
+  const base = `排委會會員 ${feeText(t)}`;
+  if (t.feeFemaleNonMember == null && t.feeMaleNonMember == null) return base;
+  return `${base}・非會員 女 ${t.feeFemaleNonMember ?? t.feeFemale} 元／男 ${t.feeMaleNonMember ?? t.feeMale} 元`;
+}
 function termNetText(term) { return term.netType ? netLabel(term.netType) : "網別未設定"; }
 function signupsOf(sessionId) {
   return state.publicSignups.filter((s) => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq);
@@ -1551,8 +1556,8 @@ function seasonSignupForm(term, existing = null, manual = false) {
       <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
     <div class="field"><label>性別</label>
       <div class="radio-row">
-        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（季費 ${normalizeTerm(term).feeFemale} 元）</label>
-        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（季費 ${normalizeTerm(term).feeMale} 元）</label>
+        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（會員 ${normalizeTerm(term).feeFemale}／非會員 ${normalizeTerm(term).feeFemaleNonMember ?? normalizeTerm(term).feeFemale} 元）</label>
+        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（會員 ${normalizeTerm(term).feeMale}／非會員 ${normalizeTerm(term).feeMaleNonMember ?? normalizeTerm(term).feeMale} 元）</label>
       </div></div>
     <div class="field"><label>程度（分隊參考）</label>
       <div class="radio-row">
@@ -1600,8 +1605,10 @@ function termForm(existing = null) {
       <div class="field"><label>網別</label><select name="netType" required>
         ${Object.entries(NET_LABEL).map(([v, l]) => `<option value="${v}" ${(d.netType || "female") === v ? "selected" : ""}>${l}</option>`).join("")}
       </select></div>
-      <div class="field"><label>女生季費（元）</label><input type="number" name="feeFemale" required min="0" max="100000" value="${d.feeFemale}"></div>
-      <div class="field"><label>男生季費（元）</label><input type="number" name="feeMale" required min="0" max="100000" value="${d.feeMale}"></div>
+      <div class="field"><label>女生季費・排委會會員價（元）</label><input type="number" name="feeFemale" required min="0" max="100000" value="${d.feeFemale}"></div>
+      <div class="field"><label>男生季費・排委會會員價（元）</label><input type="number" name="feeMale" required min="0" max="100000" value="${d.feeMale}"></div>
+      <div class="field"><label>女生季費・非會員價（元）</label><input type="number" name="feeFemaleNonMember" min="0" max="100000" value="${d.feeFemaleNonMember ?? d.feeFemale}"></div>
+      <div class="field"><label>男生季費・非會員價（元）</label><input type="number" name="feeMaleNonMember" min="0" max="100000" value="${d.feeMaleNonMember ?? d.feeMale}"></div>
       <div class="field"><label>狀態</label><select name="status">
         <option value="draft" ${d.status === "draft" ? "selected" : ""}>尚未開放（預建）</option>
         <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
@@ -1624,7 +1631,7 @@ function termForm(existing = null) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const data = { title: fd.get("title").trim(), netType: fd.get("netType"), capacity: Number(fd.get("capacity")),
-      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")),
+      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")), feeFemaleNonMember: Number(fd.get("feeFemaleNonMember") || fd.get("feeFemale")), feeMaleNonMember: Number(fd.get("feeMaleNonMember") || fd.get("feeMale")),
       status: fd.get("status"), location: fd.get("location").trim(),
       scheduleDesc: fd.get("scheduleDesc").trim(),
       startISO: new Date(fd.get("start")).toISOString(),
@@ -3471,7 +3478,7 @@ function tournamentForm(existing = null) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const data = { title: fd.get("title").trim(), capacity: Number(fd.get("capacity")),
-      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")),
+      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")), feeFemaleNonMember: Number(fd.get("feeFemaleNonMember") || fd.get("feeFemale")), feeMaleNonMember: Number(fd.get("feeMaleNonMember") || fd.get("feeMale")),
       status: fd.get("status"), location: fd.get("location").trim(), note: fd.get("note").trim(),
       startISO: new Date(fd.get("start")).toISOString(),
       deadlineISO: new Date(fd.get("deadline")).toISOString(),
