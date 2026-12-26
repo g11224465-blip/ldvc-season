@@ -62,21 +62,19 @@ service cloud.firestore {
     match /signups_public/{signupId} {
       allow read: if true;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['sessionId','uid','name','gender','level','seq','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['sessionId','uid','name','gender','seq','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'))
         && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
         && request.resource.data.gender in ['female','male']
-        && request.resource.data.level in ['初學','中階','進階']
         && request.resource.data.seq is int && request.resource.data.seq >= 1
         && request.resource.data.createdAt == request.time
         && signupWindowOpen(request.resource.data, true);
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','level','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','updatedAt'])
           && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
-          && request.resource.data.gender in ['female','male']
-          && request.resource.data.level in ['初學','中階','進階']);
+          && request.resource.data.gender in ['female','male']);
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
     }
@@ -139,21 +137,19 @@ service cloud.firestore {
     match /season_signups_public/{signupId} {
       allow read: if true;
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['termId','uid','name','gender','level','seq','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['termId','uid','name','gender','seq','createdAt','updatedAt'])
         && signupId == request.resource.data.termId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
         && request.resource.data.gender in ['female','male']
-        && request.resource.data.level in ['初學','中階','進階']
         && request.resource.data.seq is int && request.resource.data.seq >= 1
         && request.resource.data.createdAt == request.time
         && (isAdmin() || termWindowOpen(request.resource.data, true));
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','level','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','updatedAt'])
           && str(request.resource.data.name, 30) && request.resource.data.name.size() >= 1
-          && request.resource.data.gender in ['female','male']
-          && request.resource.data.level in ['初學','中階','進階']);
+          && request.resource.data.gender in ['female','male']);
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
     }
@@ -163,11 +159,12 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['termId','uid','contact','note','email','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['termId','uid','contact','note','level','email','createdAt','updatedAt'])
         && signupId == request.resource.data.termId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
         && str(request.resource.data.note, 200)
+        && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階'])
         && str(request.resource.data.email, 120)
         && (request.resource.data.email == ''
           || (request.auth.token.email != null
@@ -176,9 +173,10 @@ service cloud.firestore {
         && (isAdmin() || termWindowOpen(request.resource.data, false));
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','updatedAt'])
           && str(request.resource.data.contact, 60)
-          && str(request.resource.data.note, 200));
+          && str(request.resource.data.note, 200)
+          && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階']));
       allow delete: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
     }
@@ -188,11 +186,12 @@ service cloud.firestore {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','email','paid','attended','noShow','payLast5','createdAt','updatedAt'])
+        && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','level','email','paid','attended','noShow','payLast5','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'))
         && str(request.resource.data.contact, 60) && request.resource.data.contact.size() >= 1
         && str(request.resource.data.note, 200)
+        && (!('level' in request.resource.data) || request.resource.data.level in ['初學','中階','進階'])
         && str(request.resource.data.email, 120)
         && (request.resource.data.email == ''
           || (request.auth.token.email != null
@@ -205,7 +204,7 @@ service cloud.firestore {
         && signupWindowOpen(request.resource.data, false);
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','payLast5','updatedAt'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','payLast5','updatedAt'])
           && str(request.resource.data.contact, 60)
           && str(request.resource.data.note, 200)
           && (!('payLast5' in request.resource.data) || str(request.resource.data.payLast5, 5)));

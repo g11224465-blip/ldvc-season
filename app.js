@@ -283,8 +283,8 @@ async function opSignup(session, { name, gender, level, contact, note }, manualU
     if (state.publicSignups.some((s) => s.id === id)) throw new Error("你已經報名這場了");
     const seq = session.nextSeq;
     session.nextSeq += 1;
-    state.publicSignups.push({ id, sessionId: session.id, uid, name, gender, level, seq });
-    state.privateSignups.push({ id, sessionId: session.id, uid, contact, note, paid: false, attended: false });
+    state.publicSignups.push({ id, sessionId: session.id, uid, name, gender, seq });
+    state.privateSignups.push({ id, sessionId: session.id, uid, contact, note, level, paid: false, attended: false });
     demoPersist(); render();
     return seq;
   }
@@ -300,8 +300,8 @@ async function opSignup(session, { name, gender, level, contact, note }, manualU
     if (s.status !== "open" || s.deadlineTs.toDate() <= new Date()) throw new Error("這場已截止報名");
     if (pubSnap.exists()) throw new Error("你已經報名這場了");
     seq = s.nextSeq;
-    tx.set(pubRef, { sessionId: session.id, uid, name, gender, level: level || "中階", seq, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
-    tx.set(privRef, { sessionId: session.id, uid, contact, note, email: (state.user && state.user.email) || "", paid: false, attended: false, noShow: false, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.set(pubRef, { sessionId: session.id, uid, name, gender, seq, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
+    tx.set(privRef, { sessionId: session.id, uid, contact, note, level: level || "中階", email: (state.user && state.user.email) || "", paid: false, attended: false, noShow: false, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
     tx.update(sRef, { nextSeq: seq + 1 });
   });
   return seq;
@@ -335,14 +335,14 @@ async function opCancel(signup) {
 
 async function opUpdateSignup(signup, { name, gender, level, contact, note }) {
   if (DEMO) {
-    Object.assign(signup, { name, gender, level });
-    const p = privateOf(signup.id); if (p) Object.assign(p, { contact, note });
+    Object.assign(signup, { name, gender });
+    const p = privateOf(signup.id); if (p) Object.assign(p, { contact, note, level });
     demoPersist(); render(); return;
   }
   const { F, db } = fb;
   const batch = F.writeBatch(db);
-  batch.update(F.doc(db, "signups_public", signup.id), { name, gender, level: level || "中階", updatedAt: F.serverTimestamp() });
-  batch.update(F.doc(db, "signups_private", signup.id), { contact, note, updatedAt: F.serverTimestamp() });
+  batch.update(F.doc(db, "signups_public", signup.id), { name, gender, updatedAt: F.serverTimestamp() });
+  batch.update(F.doc(db, "signups_private", signup.id), { contact, note, level: level || "中階", updatedAt: F.serverTimestamp() });
   await batch.commit();
 }
 
@@ -522,7 +522,7 @@ function rosterHTML(session) {
     else if (isAdmin()) actions.push(`<button class="btn btn-small btn-danger" data-act="cancel-admin" data-id="${s.id}">移除</button>`);
     return `<li class="${mine ? "mine" : ""}">
       <span class="row-actions">${actions.join("")}</span>
-      ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${s.level ? ` <span class="tag">${esc(s.level)}</span>` : ""}
+      ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${(isAdmin() || mine) && (priv?.level || s.level) ? ` <span class="tag">${esc(priv?.level || s.level)}</span>` : ""}
       ${mine ? `<span class="tag">我</span>` : ""}${isAdmin() && noShowCount(s.name) >= 2 ? `<span class="tag" style="background:#fee2e2">⚠️ 放鳥${noShowCount(s.name)}次</span>` : ""}${isAdmin() && promotedMap()[s.id] && Date.now() - promotedMap()[s.id] > 2*3600*1000 ? `<span class="tag" style="background:#fef3c7">⏰ 遞補逾2小時未確認</span>` : ""}${adminBits}
     </li>`;
   };
@@ -612,7 +612,7 @@ function signupForm(session, existing = null, manual = false) {
       </div></div>
     <div class="field"><label>程度（分隊參考）</label>
       <div class="radio-row">
-        ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
+        ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
       </div></div>
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
@@ -1317,8 +1317,8 @@ async function opSeasonSignup(term, { name, gender, level, contact, note }, manu
   if (DEMO) {
     if (state.seasonPublic.some((x) => x.id === id)) throw new Error("你已經報名這一季了");
     const seq = term.nextSeq; term.nextSeq += 1;
-    state.seasonPublic.push({ id, termId: term.id, uid, name, gender, level, seq });
-    state.seasonPrivate.push({ id, termId: term.id, uid, contact, note });
+    state.seasonPublic.push({ id, termId: term.id, uid, name, gender, seq });
+    state.seasonPrivate.push({ id, termId: term.id, uid, contact, note, level });
     demoPersist(); renderSeasonView();
     return seq;
   }
@@ -1336,9 +1336,9 @@ async function opSeasonSignup(term, { name, gender, level, contact, note }, manu
       throw new Error("這一季尚未開放或已截止報名");
     if (pubSnap.exists()) throw new Error("你已經報名這一季了");
     seq = t.nextSeq;
-    tx.set(pubRef, { termId: term.id, uid, name, gender, level: level || "中階", seq,
+    tx.set(pubRef, { termId: term.id, uid, name, gender, seq,
       createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
-    tx.set(privRef, { termId: term.id, uid, contact, note,
+    tx.set(privRef, { termId: term.id, uid, contact, note, level: level || "中階",
       email: (state.user && state.user.email) || "",
       createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
     tx.update(tRef, { nextSeq: seq + 1 });
@@ -1359,16 +1359,16 @@ async function opSeasonCancel(signup) {
 }
 async function opSeasonUpdate(signup, { name, gender, level, contact, note }) {
   if (DEMO) {
-    Object.assign(signup, { name, gender, level });
-    const p = seasonPrivateOf(signup.id); if (p) Object.assign(p, { contact, note });
+    Object.assign(signup, { name, gender });
+    const p = seasonPrivateOf(signup.id); if (p) Object.assign(p, { contact, note, level });
     demoPersist(); renderSeasonView(); return;
   }
   const { F, db } = fb;
   const batch = F.writeBatch(db);
   batch.update(F.doc(db, "season_signups_public", signup.id),
-    { name, gender, level: level || "中階", updatedAt: F.serverTimestamp() });
+    { name, gender, updatedAt: F.serverTimestamp() });
   batch.update(F.doc(db, "season_signups_private", signup.id),
-    { contact, note, updatedAt: F.serverTimestamp() });
+    { contact, note, level: level || "中階", updatedAt: F.serverTimestamp() });
   await batch.commit();
 }
 async function opSaveTerm(data, existingId = null) {
@@ -1415,7 +1415,7 @@ function importTermToRoster(term) {
   if (!confirm(`把「${term.title}」正式名單 ${confirmed.length} 人匯入${netLabel(term.netType)}季費名冊？\n同名成員會更新性別／程度，新成員會新增。`)) return;
   const list = seasonMembers(term.netType);
   const { added, updated } = mergeMembersOrdered(list,
-    confirmed.map((x) => ({ name: x.name, gender: x.gender, level: x.level || "中階" })));
+    confirmed.map((x) => ({ name: x.name, gender: x.gender, level: seasonPrivateOf(x.id)?.level || x.level || "中階" })));
   saveSeasonMembers(term.netType, list);
   toast(`已匯入${netLabel(term.netType)}季費名冊：新增 ${added} 人、更新 ${updated} 人（該名冊共 ${list.length} 人）`);
   renderSeasonView();
@@ -1516,7 +1516,7 @@ function seasonSignupForm(term, existing = null, manual = false) {
       </div></div>
     <div class="field"><label>程度（分隊參考）</label>
       <div class="radio-row">
-        ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
+        ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
       </div></div>
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
@@ -2138,7 +2138,7 @@ function openTeams(session) {
         extra.push(m); names.add(m.name);
       }
     });
-    return [...confirmed, ...extra];
+    return [...confirmed.map((s) => ({ ...s, level: privateOf(s.id)?.level || s.level || "中階" })), ...extra];
   };
   const render = () => {
     const pool = poolOf();
