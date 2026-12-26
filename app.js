@@ -1533,6 +1533,7 @@ function seasonTermCard(term) {
         <button class="btn" data-term-import="${term.id}" type="button">⬇️ 匯入季費名冊</button>
         <button class="btn" data-term-manual="${term.id}" type="button">➕ 手動加人</button>
         <button class="btn" data-term-edit="${term.id}" type="button">✏️ 編輯季別</button>
+        <button class="btn" data-term-copy="${term.id}" type="button">📋 複製季別</button>
         <button class="btn btn-danger" data-term-delete="${term.id}" type="button">🗑️ 刪除季別</button>` : ""}
     </div>
     <div class="roster">
@@ -1590,13 +1591,13 @@ function seasonSignupForm(term, existing = null, manual = false) {
     } catch (err) { toast(err.message || "送出失敗，請再試一次"); btn.disabled = false; }
   });
 }
-function termForm(existing = null) {
+function termForm(existing = null, isCopy = false) {
   const now = new Date();
   const d = normalizeTerm(existing || { title: `${now.getFullYear()} 年第 1 季`, netType: "female", capacity: 18, feeFemale: 3000, feeMale: 3000,
     location: "羅東高中體育館", scheduleDesc: "每週六 12:10–15:10", status: "draft",
     startISO: now.toISOString(), deadlineISO: new Date(now.getTime() + 14 * 86400000).toISOString() });
   const local = (iso) => new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-  openModal(existing ? "編輯季別" : "新增季別", `
+  openModal(isCopy ? "複製季別" : existing?.id ? "編輯季別" : "新增季別", `
   <form id="termForm">
     <div class="field"><label>季別名稱</label>
       <input type="text" name="title" required maxlength="60" value="${esc(d.title)}" placeholder="例：2026 年第 1 季"></div>
@@ -1638,7 +1639,7 @@ function termForm(existing = null) {
       deadlineISO: new Date(fd.get("deadline")).toISOString() };
     if (data.deadlineISO <= data.startISO) { toast("報名截止要晚於開始"); return; }
     const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
-    try { await opSaveTerm(data, existing?.id || null); toast("季別已儲存"); closeModal(); renderSeasonView(); }
+    try { await opSaveTerm(data, isCopy ? null : existing?.id || null); toast(isCopy ? "季別已複製" : "季別已儲存"); closeModal(); renderSeasonView(); }
     catch (err) { toast("儲存失敗：" + err.message); btn.disabled = false; }
   });
 }
@@ -1769,6 +1770,10 @@ function renderSeasonView() {
   bindAll("[data-term-signup]", (b) => seasonSignupForm(termOf(b.dataset.termSignup)));
   bindAll("[data-term-manual]", (b) => seasonSignupForm(termOf(b.dataset.termManual), null, true));
   bindAll("[data-term-edit]", (b) => termForm(termOf(b.dataset.termEdit)));
+  bindAll("[data-term-copy]", (b) => {
+    const t = termOf(b.dataset.termCopy);
+    termForm({ ...t, id: null, title: t.title + "（複本）", status: "draft" }, true);
+  });
   bindAll("[data-term-import]", (b) => importTermToRoster(termOf(b.dataset.termImport)));
   bindAll("[data-term-delete]", async (b) => {
     const term = termOf(b.dataset.termDelete);
