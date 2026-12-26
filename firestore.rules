@@ -17,7 +17,7 @@ service cloud.firestore {
     function validSession(d) {
       return d.keys().hasOnly(['title','date','startTime','endTime','location','netType',
               'capacity','feeMale','feeFemale','formatDesc','note','status','deadlineTs',
-              'nextSeq','createdAt','updatedAt','createdBy','hiddenCount'])
+              'nextSeq','createdAt','updatedAt','createdBy','hiddenCount','seasonCount','seasonDeduct'])
         && str(d.title, 60) && str(d.date, 10) && str(d.startTime, 5) && str(d.endTime, 5)
         && str(d.location, 60) && d.netType in ['female','male']
         && d.capacity is int && d.capacity >= 0 && d.capacity <= 100
@@ -27,7 +27,9 @@ service cloud.firestore {
         && d.status in ['open','closed','draft']
         && d.deadlineTs is timestamp
         && d.nextSeq is int && d.nextSeq >= 1
-        && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100));
+        && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100))
+        && (!('seasonCount' in d) || (d.seasonCount is int && d.seasonCount >= 0 && d.seasonCount <= 100))
+        && (!('seasonDeduct' in d) || d.seasonDeduct is bool);
     }
 
     // 場次：所有人可讀；只有管理者可建立/編輯/刪除。
@@ -93,7 +95,7 @@ service cloud.firestore {
     // 例外：球友報名時的交易只能把 nextSeq 加 1（取號），且季別須開放且在報名期間內。
     function validTerm(d) {
       return d.keys().hasOnly(['title','netType','capacity','feeMale','feeFemale','location','scheduleDesc','status',
-              'startTs','deadlineTs','nextSeq','createdAt','updatedAt','createdBy','hiddenCount'])
+              'startTs','deadlineTs','nextSeq','createdAt','updatedAt','createdBy','hiddenCount','seasonCount','seasonDeduct'])
         && str(d.title, 60)
         && d.netType in ['female','male']
         && d.capacity is int && d.capacity >= 0 && d.capacity <= 100
@@ -103,7 +105,9 @@ service cloud.firestore {
         && d.status in ['open','closed','draft']
         && d.startTs is timestamp && d.deadlineTs is timestamp
         && d.nextSeq is int && d.nextSeq >= 1
-        && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100));
+        && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100))
+        && (!('seasonCount' in d) || (d.seasonCount is int && d.seasonCount >= 0 && d.seasonCount <= 100))
+        && (!('seasonDeduct' in d) || d.seasonDeduct is bool);
     }
     match /season_terms/{termId} {
       allow read: if true;

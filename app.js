@@ -58,7 +58,8 @@ function signupsOf(sessionId) {
   return state.publicSignups.filter((s) => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq);
 }
 function effectiveCapacity(session) {
-  return Math.max(0, session.capacity - (session.hiddenCount || 0));
+  const season = session.seasonDeduct === false ? 0 : (session.seasonCount || 0);
+  return Math.max(0, session.capacity - (session.hiddenCount || 0) - season);
 }
 function roster(session) {
   const all = signupsOf(session.id);
@@ -466,7 +467,7 @@ function sessionCard(session) {
     <div class="progress ${remaining === 0 ? "full" : ""}"><div style="width:${pct}%"></div></div>
     <div class="count-line">正式 ${confirmed.length}／${session.capacity} 人
       ${remaining > 0 ? `・缺額 ${remaining} 名` : `・<span class="wait">候補 ${waitlist.length} 名</span>`}
-      ${isAdmin() ? (() => { try { const sc = JSON.parse(localStorage.getItem("ldvc-season-checked-" + session.id) || "[]").length; return sc ? `・季費出席 ${sc} 人（合計 ${confirmed.length + sc}，臨打可再收 ${Math.max(0, session.capacity - sc - confirmed.length)}）` : ""; } catch { return ""; } })() : ""}
+      ${isAdmin() && session.seasonCount ? `・季費出席 ${session.seasonCount} 人${session.seasonDeduct === false ? "（未扣缺額）" : "（已扣缺額）"}${session.hiddenCount ? `・私下 ${session.hiddenCount} 人` : ""}` : ""}
     </div>
     <div class="session-actions">
       ${open && !mine ? `<button class="btn btn-primary" data-act="signup" data-id="${session.id}">🏐 我要報名</button>` : ""}
@@ -701,6 +702,7 @@ function sessionForm(existing = null) {
       <div class="field"><label>費用（男）</label><input type="number" name="feeMale" required min="0" value="${d.feeMale}"></div>
       <div class="field"><label>費用（女）</label><input type="number" name="feeFemale" required min="0" value="${d.feeFemale}"></div>
     </div>
+    <div class="field"><label><input type="checkbox" name="seasonDeduct" ${d.seasonDeduct === false ? "" : "checked"}> 季費出席自動扣缺額（取消勾選＝名額完全手動設定）</label></div>
     <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${deadlineLocal}"></div>
     <div class="field"><label>賽制說明</label><input type="text" name="formatDesc" maxlength="120" value="${esc(d.formatDesc)}"></div>
     <div class="field"><label>備註</label><textarea name="note" maxlength="300">${esc(d.note)}</textarea></div>
@@ -722,6 +724,7 @@ function sessionForm(existing = null) {
       capacity: Number(fd.get("capacity")), feeMale: Number(fd.get("feeMale")), feeFemale: Number(fd.get("feeFemale")),
       formatDesc: fd.get("formatDesc").trim(), note: fd.get("note").trim(), status: fd.get("status"),
       deadlineISO: new Date(fd.get("deadline")).toISOString(),
+      seasonDeduct: fd.get("seasonDeduct") === "on",
     };
     if (data.endTime <= data.startTime) { toast("結束時間要晚於開始時間"); return; }
     const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
@@ -830,6 +833,13 @@ async function loadAttendance(session) {
   return att || {};
 }
 function saveAttendance(session, att) {
+  const members = seasonMembers(session.netType);
+  const present = members.filter((m) => (att[m.name]?.status || "present") !== "leave").length;
+  session.seasonCount = present;
+  if (!DEMO && fb && isAdmin()) {
+    const { F, db } = fb;
+    F.updateDoc(F.doc(db, "sessions", session.id), { seasonCount: present, updatedAt: F.serverTimestamp() }).catch(() => {});
+  }
   localStorage.setItem("ldvc-attendance-" + seasonRecordKey(session), JSON.stringify(att));
   if (!DEMO && fb && isAdmin()) {
     const { F, db } = fb;
@@ -1559,7 +1569,8 @@ function termForm(existing = null) {
       </select></div>
       <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
       <div class="field"><label>報名開始</label><input type="datetime-local" name="start" required value="${local(d.startISO)}"></div>
-      <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${local(d.deadlineISO)}"></div>
+      <div class="field"><label><input type="checkbox" name="seasonDeduct" ${d.seasonDeduct === false ? "" : "checked"}> 季費出席自動扣缺額（取消勾選＝名額完全手動設定）</label></div>
+    <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${local(d.deadlineISO)}"></div>
     </div>
     <div class="field"><label>活動時間說明</label>
       <input type="text" name="scheduleDesc" maxlength="120" value="${esc(d.scheduleDesc || "")}" placeholder="例：每週六 12:10–15:10，共 12 週"></div>
