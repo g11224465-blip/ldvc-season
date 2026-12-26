@@ -313,6 +313,7 @@ async function opCancel(signup) {
   batch.delete(F.doc(db, "signups_public", signup.id));
   batch.delete(F.doc(db, "signups_private", signup.id));
   await batch.commit();
+  if (promoted) markPromoted(promoted.id);
   if (promoted && window.NOTIFY_ENDPOINT) {
     fetch(window.NOTIFY_ENDPOINT, { method: "POST", mode: "no-cors",
       headers: { "Content-Type": "text/plain" },
@@ -392,6 +393,7 @@ function render() {
   const batchBtn = $("#batchSessionBtn"); if (batchBtn) batchBtn.hidden = !isAdmin();
   const aiBtn = $("#aiAnalyzeBtn"); if (aiBtn) aiBtn.hidden = !isAdmin();
   const statsBtn = $("#statsBtn"); if (statsBtn) statsBtn.hidden = !isAdmin();
+  const backupBtn = $("#backupBtn"); if (backupBtn) backupBtn.hidden = !isAdmin();
 
   const list = [...state.sessions].sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime));
   const visible = list.filter((s) => !isPast(s) || isAdmin());
@@ -454,6 +456,7 @@ function sessionCard(session) {
     <div class="progress ${remaining === 0 ? "full" : ""}"><div style="width:${pct}%"></div></div>
     <div class="count-line">正式 ${confirmed.length}／${session.capacity} 人
       ${remaining > 0 ? `・缺額 ${remaining} 名` : `・<span class="wait">候補 ${waitlist.length} 名</span>`}
+      ${isAdmin() ? (() => { try { const sc = JSON.parse(localStorage.getItem("ldvc-season-checked-" + session.id) || "[]").length; return sc ? `・季費出席 ${sc} 人（合計 ${confirmed.length + sc}，臨打可再收 ${Math.max(0, session.capacity - sc - confirmed.length)}）` : ""; } catch { return ""; } })() : ""}
     </div>
     <div class="session-actions">
       ${open && !mine ? `<button class="btn btn-primary" data-act="signup" data-id="${session.id}">🏐 我要報名</button>` : ""}
@@ -471,6 +474,8 @@ function sessionCard(session) {
         <button class="btn" data-act="export" data-id="${session.id}">📄 匯出名單 CSV</button>
         <button class="btn" data-act="signin-sheet" data-id="${session.id}">🖊️ 匯出簽到表</button>
         <button class="btn" data-act="teams" data-id="${session.id}">👥 分隊工具</button>
+        <button class="btn" data-act="vacancy" data-id="${session.id}">📢 複製催報文</button>
+        <button class="btn" data-act="announce-img" data-id="${session.id}">🖼️ 公告圖</button>
         <button class="btn btn-danger" data-act="delete-session" data-id="${session.id}">🗑️ 刪除場次</button>` : ""}
     </div>
   </article>`;
@@ -506,7 +511,7 @@ function rosterHTML(session) {
     return `<li class="${mine ? "mine" : ""}">
       <span class="row-actions">${actions.join("")}</span>
       ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${s.level ? ` <span class="tag">${esc(s.level)}</span>` : ""}
-      ${mine ? `<span class="tag">我</span>` : ""}${adminBits}
+      ${mine ? `<span class="tag">我</span>` : ""}${isAdmin() && noShowCount(s.name) >= 2 ? `<span class="tag" style="background:#fee2e2">⚠️ 放鳥${noShowCount(s.name)}次</span>` : ""}${isAdmin() && promotedMap()[s.id] && Date.now() - promotedMap()[s.id] > 2*3600*1000 ? `<span class="tag" style="background:#fef3c7">⏰ 遞補逾2小時未確認</span>` : ""}${adminBits}
     </li>`;
   };
   const feeStats = (() => {
@@ -515,7 +520,8 @@ function rosterHTML(session) {
     confirmed.forEach((s) => { const f = feeOf(session, s.gender); due += f;
       if (privateOf(s.id)?.paid) got += f; else unpaid.push(s.name); });
     return `<p class="muted">💰 應收 ${due} 元・已收 ${got} 元・未收 ${due - got} 元
-      ${unpaid.length ? `<button class="btn btn-small" id="copyUnpaidBtn" type="button">複製未繳名單</button>` : ""}</p>`;
+      ${unpaid.length ? `<button class="btn btn-small" id="copyUnpaidBtn" type="button">複製未繳名單</button>` : ""}
+      <button class="btn btn-small" id="reconcileBtn" type="button">✅ 一鍵核對末五碼</button></p>`;
   })();
   return `<div class="roster">
     <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${netLabel(session.netType)}</p>
@@ -534,6 +540,14 @@ function showRoster(session) {
     await navigator.clipboard.writeText(
       `🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} 尚未繳費：${names.join("、")}，請記得繳費喔，謝謝！`);
     toast("未繳名單已複製");
+  });
+  $("#reconcileBtn")?.addEventListener("click", async () => {
+    const { confirmed } = roster(session);
+    const targets = confirmed.filter((s) => { const p = privateOf(s.id); return p && !p.paid && p.payLast5; });
+    if (!targets.length) { toast("沒有已回報末五碼的未繳者"); return; }
+    if (!confirm(`將 ${targets.length} 位已回報末五碼者標記已繳費？`)) return;
+    for (const s of targets) await opTogglePrivate(s.id, "paid", true);
+    toast(`已核對 ${targets.length} 位`); showRoster(session);
   });
   $("#modalBody").querySelectorAll("[data-toggle]").forEach((cb) =>
     cb.addEventListener("change", async () => {
@@ -978,6 +992,8 @@ async function handleAction(act, id, sessionCtx = null) {
     else if (act === "signin-sheet") await openSigninSheet(session);
     else if (act === "ai-announce") aiAnnounce(session);
     else if (act === "teams") openTeams(session);
+    else if (act === "vacancy") await copyVacancyText(session);
+    else if (act === "announce-img") downloadAnnouncementImage(session);
     else if (act === "share-line") {
       const { confirmed } = roster(session);
       const remaining = Math.max(0, session.capacity - confirmed.length);
@@ -2246,9 +2262,13 @@ async function openStats() {
       const r = byName[s.name] ||= { signup: 0, attended: 0, noShow: 0, paid: 0 };
       r.signup++; if (p.attended) r.attended++; if (p.noShow) r.noShow++; if (p.paid) r.paid++;
     });
-    const rows = Object.entries(byName).sort((a, b) => b[1].attended - a[1].attended)
-      .map(([name, r], i) => `<li>${esc(name)}・報名 ${r.signup}・到場 ${r.attended}・放鳥 ${r.noShow}</li>`).join("");
-    openModal("出席統計", `<div class="roster"><ol>${rows || "<li>尚無資料</li>"}</ol></div>`);
+    const sorted = Object.entries(byName).sort((a, b) => b[1].attended - a[1].attended);
+    const maxAtt = Math.max(1, ...sorted.map(([, r]) => r.attended));
+    const chart = sorted.slice(0, 15).map(([name, r]) =>
+      `<div style="display:flex;align-items:center;gap:8px;margin:3px 0"><span style="width:90px;text-align:right">${esc(name)}</span><span style="flex:1;background:#e0e7ff;border-radius:6px"><span style="display:block;height:16px;border-radius:6px;background:#2563eb;width:${Math.round(r.attended / maxAtt * 100)}%"></span></span><span>${r.attended}次</span></div>`).join("");
+    const rows = sorted
+      .map(([name, r]) => `<li>${esc(name)}${r.noShow >= 2 ? ' <span class="tag" style="background:#fee2e2">⚠️ 放鳥多次</span>' : ""}・報名 ${r.signup}・到場 ${r.attended}・放鳥 ${r.noShow}・出席率 ${r.signup ? Math.round(r.attended / r.signup * 100) : 0}%</li>`).join("");
+    openModal("出席統計", `<h4>到場次數排行</h4>${chart || '<p class="muted">尚無資料</p>'}<div class="roster"><ol>${rows || "<li>尚無資料</li>"}</ol></div>`);
   } catch (err) { openModal("出席統計", `<p>載入失敗：${esc(err.message)}</p>`); }
 }
 $("#statsBtn")?.addEventListener("click", openStats);
@@ -2683,3 +2703,62 @@ window.addEventListener("beforeinstallprompt", (e) => {
   });
   document.body.appendChild(btn);
 });
+
+/* ---------- 管理員工具：催報/公告圖/備份/遞補追蹤 ---------- */
+function promotedMap() {
+  try { return JSON.parse(localStorage.getItem("ldvc-promoted") || "{}"); } catch { return {}; }
+}
+function markPromoted(signupId) {
+  const m = promotedMap(); m[signupId] = Date.now();
+  localStorage.setItem("ldvc-promoted", JSON.stringify(m));
+}
+async function copyVacancyText(session) {
+  const { confirmed } = roster(session);
+  const remaining = Math.max(0, session.capacity - confirmed.length);
+  const text = remaining
+    ? `🏐 ${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)} @${session.location} 還缺 ${remaining} 名，歡迎報名！${location.origin}${location.pathname}`
+    : `🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} 已額滿，可排候補：${location.origin}${location.pathname}`;
+  await navigator.clipboard.writeText(text);
+  toast("催報文已複製");
+}
+function downloadAnnouncementImage(session) {
+  const { confirmed } = roster(session);
+  const remaining = Math.max(0, session.capacity - confirmed.length);
+  const c = document.createElement("canvas"); c.width = 1080; c.height = 1080;
+  const x = c.getContext("2d");
+  x.fillStyle = "#1e40af"; x.fillRect(0, 0, 1080, 1080);
+  x.fillStyle = "#facc15"; x.fillRect(0, 0, 1080, 220);
+  x.fillStyle = "#1e3a8a"; x.textAlign = "center";
+  x.font = "bold 84px sans-serif"; x.fillText("羅東排委會季租活動", 540, 140);
+  x.fillStyle = "#ffffff";
+  x.font = "bold 110px sans-serif"; x.fillText(netLabel(session.netType) + "臨打", 540, 420);
+  x.font = "64px sans-serif";
+  x.fillText(fmtDate(session.date), 540, 540);
+  x.fillText(`${session.startTime}–${session.endTime}`, 540, 640);
+  x.fillText(session.location, 540, 740);
+  x.fillStyle = "#facc15"; x.font = "bold 76px sans-serif";
+  x.fillText(remaining ? `缺額 ${remaining} 名` : "已額滿・候補中", 540, 890);
+  x.fillStyle = "#ffffff"; x.font = "40px sans-serif";
+  x.fillText("g11224465-blip.github.io/ldvc-season", 540, 990);
+  const a = document.createElement("a");
+  a.href = c.toDataURL("image/png");
+  a.download = `公告圖-${session.date}-${session.netType}.png`;
+  a.click();
+  toast("公告圖已下載");
+}
+async function exportBackup() {
+  const data = { exportedAt: new Date().toISOString(), sessions: state.sessions,
+    publicSignups: state.publicSignups, privateSignups: isAdmin() ? state.privateSignups : [] };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `排球報名備份-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast("備份已匯出");
+}
+function noShowCount(name) {
+  const ids = new Set(state.publicSignups.filter((s) => s.name === name).map((s) => s.id));
+  return state.privateSignups.filter((p) => ids.has(p.id) && p.noShow).length;
+}
+
+$("#backupBtn")?.addEventListener("click", exportBackup);
