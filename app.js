@@ -1534,6 +1534,8 @@ function seasonTermCard(term) {
         <button class="btn" data-term-manual="${term.id}" type="button">➕ 手動加人</button>
         <button class="btn" data-term-edit="${term.id}" type="button">✏️ 編輯季別</button>
         <button class="btn" data-term-copy="${term.id}" type="button">📋 複製季別</button>
+        <button class="btn" data-term-announce="${term.id}" type="button">📢 複製公告文</button>
+        <button class="btn btn-teal" data-term-ai-announce="${term.id}" type="button">✨ AI 公告</button>
         <button class="btn btn-danger" data-term-delete="${term.id}" type="button">🗑️ 刪除季別</button>` : ""}
     </div>
     <div class="roster">
@@ -1770,6 +1772,11 @@ function renderSeasonView() {
   bindAll("[data-term-signup]", (b) => seasonSignupForm(termOf(b.dataset.termSignup)));
   bindAll("[data-term-manual]", (b) => seasonSignupForm(termOf(b.dataset.termManual), null, true));
   bindAll("[data-term-edit]", (b) => termForm(termOf(b.dataset.termEdit)));
+  bindAll("[data-term-announce]", async (b) => {
+    await navigator.clipboard.writeText(termAnnounceText(termOf(b.dataset.termAnnounce)));
+    toast("公告文已複製");
+  });
+  bindAll("[data-term-ai-announce]", (b) => aiTermAnnounce(termOf(b.dataset.termAiAnnounce)));
   bindAll("[data-term-copy]", (b) => {
     const t = termOf(b.dataset.termCopy);
     termForm({ ...t, id: null, title: t.title + "（複本）", status: "draft" }, true);
@@ -3912,4 +3919,49 @@ function renderSeasonCalendar() {
     state.seasonCalMonth = new Date(y, m + Number(b.dataset.scalNav), 1);
     renderSeasonCalendar();
   }));
+}
+
+/* ---------- 季費公告文 ---------- */
+function termAnnounceText(term) {
+  const t = normalizeTerm(term);
+  const female = t.netType === "female";
+  const d = (iso) => { const x = new Date(iso); return `${x.getMonth() + 1}月${x.getDate()}日${String(x.getHours()).padStart(2,"0")}${String(x.getMinutes()).padStart(2,"0")}`; };
+  return `【徵求】羅東排委會
+${t.title}排球推廣季租活動
+(1)時間：${t.scheduleDesc || ""}
+如有意外延期辦理。
+(2)網高：${female ? "女網224cm" : "男網243cm"}
+(3)員額：${t.capacity}位
+(4)地點：${t.location}
+(5)使用器材：V300W、標竿、飲水機、廁所、停車空間🏐
+(6)費用：（含部分場地負擔費用及相關設備器材費用）
+  非會員價：女${t.feeFemaleNonMember ?? t.feeFemale}元/時段/季、男${t.feeMaleNonMember ?? t.feeMale}元/時段/季
+  會員價：女${t.feeFemale}元/時段/季、男${t.feeMale}元/時段/季
+(7)賽制：3隊18人循環賽，或視當週人數情況做調整。
+(8)報名時間：
+⏰${d(t.startISO)}－${d(t.deadlineISO)}截止
+報名網址：
+${location.origin}${location.pathname}#season
+⚠️⚠️⚠️注意事項⚠️⚠️⚠️
+${female ? "(1)報名時，優先錄取女性。\n" : ""}(${female ? 2 : 1})成員無法如期參加時，可自行尋找替補人員代為參加，但須告知幹部知悉；亦可由排委統一向外徵請臨打，尤不額外退費。
+(${female ? 3 : 2})當週活動該時段若未滿18人，將由排委統一向外徵請臨打。
+(${female ? 4 : 3})後續臨打費用將採120元(女)/單次、150元(男)/單次，可斟酌考慮。
+(${female ? 5 : 4})填寫表單後，實際報名成功需完成繳費（匯款後回報帳號末5碼或私訊粉專），經確認後始完成報名。
+(${female ? 6 : 5})請務必同意遵守場地使用規範。
+(${female ? 7 : 6})活動最終解釋權力歸本會所有。
+(${female ? 8 : 7})如有任何疑慮，歡迎私訊粉專。`;
+}
+async function aiTermAnnounce(term) {
+  openModal("✨ AI 季費公告", `<p class="muted">生成中…</p>`);
+  try {
+    const text = await callAi("announce", { context:
+      `請把以下季費招募公告改寫得更吸引人、排版清楚，保留所有數字與資訊不要增減：\n${termAnnounceText(term)}` });
+    openModal("✨ AI 季費公告", `
+      <textarea id="aiTermText" rows="16" style="width:100%;border:1px solid #f3d7e0;border-radius:14px;padding:10px;font-size:15px;font-family:inherit">${esc(text)}</textarea>
+      <div class="form-actions"><button class="btn btn-primary" id="aiTermCopy" type="button">複製公告</button></div>`);
+    $("#aiTermCopy").addEventListener("click", async () => {
+      await navigator.clipboard.writeText($("#aiTermText").value);
+      toast("公告已複製");
+    });
+  } catch (err) { openModal("✨ AI 季費公告", `<p>抱歉，${esc(err.message)}</p>`); }
 }
