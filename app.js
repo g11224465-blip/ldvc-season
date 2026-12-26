@@ -1656,7 +1656,7 @@ function saveSeasonMembers(list) {
   if (fb && isAdmin()) {
     const { F, db } = fb;
     F.setDoc(F.doc(db, "season_members", "roster"), { members: list, updatedAt: F.serverTimestamp() }, { merge: true })
-      .catch(() => toast("季費名冊雲端同步失敗，已存本機"));
+      .catch((e) => toast("季費名冊雲端同步失敗，已存本機：" + (e && e.message || e)));
   }
 }
 /* ---------- 季費會員管理（管理員） ---------- */
@@ -1665,7 +1665,7 @@ function pruneSeasonRecords(removedNames, renameMap = {}) {
   const removed = new Set(removedNames);
   const mapName = (n) => renameMap[n] || n;
   const cleanAttendance = (att) => {
-    if (!att || typeof att !== "object") return att;
+    if (!att || typeof att !== "object") return {};
     const out = {};
     Object.entries(att).forEach(([name, v]) => {
       if (!removed.has(name)) out[mapName(name)] = v;
@@ -1673,9 +1673,9 @@ function pruneSeasonRecords(removedNames, renameMap = {}) {
     return out;
   };
   const cleanNameList = (list) => Array.isArray(list)
-    ? [...new Set(list.filter((n) => !removed.has(n)).map(mapName))] : list;
+    ? [...new Set(list.filter((n) => !removed.has(n)).map(mapName))] : [];
   const cleanSessionMap = (map, cleaner) => {
-    if (!map || typeof map !== "object") return map;
+    if (!map || typeof map !== "object") return {};
     const out = {};
     Object.entries(map).forEach(([sid, v]) => { out[sid] = cleaner(v); });
     return out;
@@ -1708,7 +1708,7 @@ function pruneSeasonRecords(removedNames, renameMap = {}) {
         excluded: cleanSessionMap(d.excluded, cleanNameList),
         updatedAt: F.serverTimestamp(),
       }, { merge: true });
-    }).catch(() => toast("出席紀錄雲端清理失敗，已清本機"));
+    }).catch((e) => toast("出席紀錄雲端清理失敗，已清本機：" + (e && e.message || e)));
   }
 }
 function openSeasonMemberManager() {
