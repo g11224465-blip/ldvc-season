@@ -680,7 +680,7 @@ function sessionForm(existing = null) {
     </select></div>
     <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
     <div class="grid2">
-      <div class="field"><label>名額</label><input type="number" name="capacity" required min="1" max="100" value="${d.capacity}"></div>
+      <div class="field"><label>名額（0＝全候補）</label><input type="number" name="capacity" required min="0" max="100" value="${d.capacity}"></div>
       <div class="field"><label>狀態</label><select name="status">
         <option value="draft" ${d.status === "draft" ? "selected" : ""}>尚未開放（預建）</option>
         <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
@@ -1532,7 +1532,7 @@ function termForm(existing = null) {
     <div class="field"><label>季別名稱</label>
       <input type="text" name="title" required maxlength="60" value="${esc(d.title)}" placeholder="例：2026 年第 1 季"></div>
     <div class="grid2">
-      <div class="field"><label>名額</label><input type="number" name="capacity" required min="1" max="100" value="${d.capacity}"></div>
+      <div class="field"><label>名額（0＝全候補）</label><input type="number" name="capacity" required min="0" max="100" value="${d.capacity}"></div>
       <div class="field"><label>網別</label><select name="netType" required>
         ${Object.entries(NET_LABEL).map(([v, l]) => `<option value="${v}" ${(d.netType || "female") === v ? "selected" : ""}>${l}</option>`).join("")}
       </select></div>

@@ -20,7 +20,7 @@ service cloud.firestore {
               'nextSeq','createdAt','updatedAt','createdBy'])
         && str(d.title, 60) && str(d.date, 10) && str(d.startTime, 5) && str(d.endTime, 5)
         && str(d.location, 60) && d.netType in ['female','male']
-        && d.capacity is int && d.capacity >= 1 && d.capacity <= 100
+        && d.capacity is int && d.capacity >= 0 && d.capacity <= 100
         && d.feeMale is int && d.feeMale >= 0 && d.feeMale <= 10000
         && d.feeFemale is int && d.feeFemale >= 0 && d.feeFemale <= 10000
         && str(d.formatDesc, 120) && str(d.note, 300)
@@ -90,7 +90,7 @@ service cloud.firestore {
               'startTs','deadlineTs','nextSeq','createdAt','updatedAt','createdBy'])
         && str(d.title, 60)
         && d.netType in ['female','male']
-        && d.capacity is int && d.capacity >= 1 && d.capacity <= 100
+        && d.capacity is int && d.capacity >= 0 && d.capacity <= 100
         && d.feeMale is int && d.feeMale >= 0 && d.feeMale <= 100000
         && d.feeFemale is int && d.feeFemale >= 0 && d.feeFemale <= 100000
         && str(d.location, 60) && str(d.scheduleDesc, 120)
