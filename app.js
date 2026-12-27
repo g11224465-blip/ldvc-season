@@ -3570,10 +3570,10 @@ function tourneySignupForm(t, existing = null, manual = false) {
   <form id="tourneySignupForm">
     <div class="field"><label>姓名（公開名單顯示）</label>
       <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
-    <div class="field"><label>性別（非會員費用）</label>
+    <div class="field"><label>性別</label>
       <div class="radio-row">
-        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（非會員 ${t.feeFemale} 元）</label>
-        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（非會員 ${t.feeMale} 元）</label>
+        <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女</label>
+        <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男</label>
       </div></div>
     <div class="field"><label>身分（決定收費，只有管理者看得到）</label>
       <div class="radio-row">
