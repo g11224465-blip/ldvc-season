@@ -3674,10 +3674,10 @@ function tournamentForm(existing = null) {
       <div class="field"><label>非會員費用（元，不分性別）</label><input type="number" name="feeNonMember" required min="0" max="100000" value="${d.feeMale ?? d.feeFemale ?? 0}"></div>
       <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
       <div class="field"><label>備註（選填）</label><input type="text" name="note" maxlength="300" value="${esc(d.note || "")}"></div>
-      <div class="field"><label>報名開始</label><input type="datetime-local" name="start" required value="${local(d.startISO)}"></div>
-      <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${local(d.deadlineISO)}"></div>
       <div class="field"><label>比賽開始日</label><input type="date" name="matchStartDate" required value="${esc(d.matchStartDate || "")}"></div>
       <div class="field"><label>比賽結束日</label><input type="date" name="matchEndDate" required value="${esc(d.matchEndDate || d.matchStartDate || "")}"></div>
+      <div class="field"><label>報名開始</label><input type="datetime-local" name="start" required value="${local(d.startISO)}"></div>
+      <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${local(d.deadlineISO)}"></div>
     </div>
     <div class="form-actions">
       <button type="button" class="btn" data-close>取消</button>
