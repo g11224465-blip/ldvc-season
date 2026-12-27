@@ -65,6 +65,14 @@ function termFeeText(term) {
   return `${base}・非會員 女 ${t.feeFemaleNonMember ?? t.feeFemale} 元／男 ${t.feeMaleNonMember ?? t.feeMale} 元`;
 }
 function termNetText(term) { return term.netType ? netLabel(term.netType) : "網別未設定"; }
+// 季費活動日期：YYYY-MM-DD 字串陣列；舊季別無此欄位回空陣列，過濾格式異常值、去重排序。
+function termActivityDates(term) {
+  const list = Array.isArray(term?.activityDates) ? term.activityDates : [];
+  return [...new Set(list.filter((s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s)))].sort();
+}
+function termActivityDatesText(term) {
+  return termActivityDates(term).map((s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`).join("、");
+}
 function signupsOf(sessionId) {
   return state.publicSignups.filter((s) => s.sessionId === sessionId).sort((a, b) => a.seq - b.seq);
 }
@@ -129,7 +137,8 @@ function demoSeed() {
   });
   const seasonTerms = [{ id: "demo-term", title: "示範季別", netType: "female", capacity: 18, feeFemale: 2700, feeMale: 3000,
     location: "羅東高中體育館", scheduleDesc: "每週六 12:10–15:10", status: "open",
-    startISO: new Date().toISOString(), deadlineISO: deadline, nextSeq: 3 }];
+    startISO: new Date().toISOString(), deadlineISO: deadline, nextSeq: 3,
+    activityDates: [sat, nextSaturday(1), nextSaturday(2)] }];
   const seasonPublic = [
     { id: "demo-term_demo-season-1", termId: "demo-term", uid: "demo-season-1", name: "示範季費甲", gender: "female", level: "中階", seq: 1 },
     { id: "demo-term_demo-season-2", termId: "demo-term", uid: "demo-season-2", name: "示範季費乙", gender: "male", level: "進階", seq: 2 },
@@ -1523,6 +1532,7 @@ function seasonTermCard(term) {
     <div class="session-meta">
       網別：${termNetText(term)}<br>
       活動：${esc(term.scheduleDesc || "—")}<br>
+      ${termActivityDates(term).length ? `🏐 活動日期（共 ${termActivityDates(term).length} 次）：${esc(termActivityDatesText(term))}<br>` : ""}
       地點：${esc(term.location)}<br>
       季費：${termFeeText(term)}<br>
       報名期間：${fmtDateTime(term.startISO)} ～ ${fmtDateTime(term.deadlineISO)}
@@ -1606,6 +1616,10 @@ function termForm(existing = null, isCopy = false) {
     location: "羅東高中體育館", scheduleDesc: "每週六 12:10–15:10", status: "draft",
     startISO: now.toISOString(), deadlineISO: new Date(now.getTime() + 14 * 86400000).toISOString() });
   const local = (iso) => new Date(new Date(iso).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const selectedDates = new Set(termActivityDates(d));
+  let datesView = new Date(); datesView.setDate(1);
+  const firstActivityDate = [...selectedDates].sort()[0];
+  if (firstActivityDate) { datesView = new Date(firstActivityDate + "T00:00:00"); datesView.setDate(1); }
   openModal(isCopy ? "複製季別" : existing?.id ? "編輯季別" : "新增季別", `
   <form id="termForm">
     <div class="field"><label>季別名稱</label>
@@ -1631,11 +1645,52 @@ function termForm(existing = null, isCopy = false) {
     </div>
     <div class="field"><label>活動時間說明</label>
       <input type="text" name="scheduleDesc" maxlength="120" value="${esc(d.scheduleDesc || "")}" placeholder="例：每週六 12:10–15:10，共 12 週"></div>
+    <div class="field"><label>🏐 活動日期（行事曆勾選，可跨月）</label>
+      <div id="termDatesCal"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:6px 0">
+        <button type="button" class="btn" id="termDatesSat">快速選本月週六</button>
+        <button type="button" class="btn" id="termDatesClear">清除選擇</button>
+      </div></div>
     <div class="form-actions">
       <button type="button" class="btn" data-close>取消</button>
       <button type="submit" class="btn btn-primary">儲存季別</button>
     </div>
   </form>`);
+  const p2 = (n) => String(n).padStart(2, "0");
+  const renderDatesCal = () => {
+    const y = datesView.getFullYear(), m = datesView.getMonth();
+    const first = new Date(y, m, 1).getDay();
+    const days = new Date(y, m + 1, 0).getDate();
+    const today = `${new Date().getFullYear()}-${p2(new Date().getMonth() + 1)}-${p2(new Date().getDate())}`;
+    let cells = "";
+    for (let i = 0; i < first; i++) cells += "<span></span>";
+    for (let day = 1; day <= days; day++) {
+      const ds = `${y}-${p2(m + 1)}-${p2(day)}`;
+      const sel = selectedDates.has(ds);
+      cells += `<button type="button" data-term-date="${ds}" style="padding:8px 0;border-radius:10px;border:1px solid #dbeafe;cursor:pointer;${sel ? "background:#2563eb;color:#fff;font-weight:700" : "background:#fff"}${ds < today ? ";opacity:.35" : ""}">${day}</button>`;
+    }
+    $("#termDatesCal").innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin:6px 0">
+      <button type="button" class="btn" id="termDatesPrev">‹ 上月</button>
+      <strong>${y} 年 ${m + 1} 月</strong>
+      <button type="button" class="btn" id="termDatesNext">下月 ›</button></div>
+      <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center">
+      ${"日一二三四五六".split("").map((w) => `<span class="muted">${w}</span>`).join("")}${cells}</div>
+      <p class="muted">已選 ${selectedDates.size} 天${selectedDates.size ? "：" + [...selectedDates].sort().map((s) => `${Number(s.slice(5, 7))}/${Number(s.slice(8, 10))}`).join("、") : "，點日期勾選"}</p>`;
+    $("#termDatesPrev").addEventListener("click", () => { datesView.setMonth(datesView.getMonth() - 1); renderDatesCal(); });
+    $("#termDatesNext").addEventListener("click", () => { datesView.setMonth(datesView.getMonth() + 1); renderDatesCal(); });
+    document.querySelectorAll("#termDatesCal [data-term-date]").forEach((b) => b.addEventListener("click", () => {
+      selectedDates.has(b.dataset.termDate) ? selectedDates.delete(b.dataset.termDate) : selectedDates.add(b.dataset.termDate);
+      renderDatesCal();
+    }));
+  };
+  renderDatesCal();
+  $("#termDatesSat").addEventListener("click", () => {
+    const y = datesView.getFullYear(), m = datesView.getMonth();
+    for (let day = 1; day <= new Date(y, m + 1, 0).getDate(); day++)
+      if (new Date(y, m, day).getDay() === 6) selectedDates.add(`${y}-${p2(m + 1)}-${p2(day)}`);
+    renderDatesCal();
+  });
+  $("#termDatesClear").addEventListener("click", () => { selectedDates.clear(); renderDatesCal(); });
   $("#modalBody [data-close]").addEventListener("click", closeModal);
   $("#termForm").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1644,9 +1699,11 @@ function termForm(existing = null, isCopy = false) {
       feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")), feeFemaleNonMember: Number(fd.get("feeFemaleNonMember") || fd.get("feeFemale")), feeMaleNonMember: Number(fd.get("feeMaleNonMember") || fd.get("feeMale")),
       status: fd.get("status"), location: fd.get("location").trim(),
       scheduleDesc: fd.get("scheduleDesc").trim(),
+      activityDates: [...selectedDates].sort(),
       startISO: new Date(fd.get("start")).toISOString(),
       deadlineISO: new Date(fd.get("deadline")).toISOString() };
     if (data.deadlineISO <= data.startISO) { toast("報名截止要晚於開始"); return; }
+    if (data.activityDates.length > 60) { toast("活動日期最多選 60 天"); return; }
     const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
     try { await opSaveTerm(data, isCopy ? null : existing?.id || null); toast(isCopy ? "季別已複製" : "季別已儲存"); closeModal(); renderSeasonView(); }
     catch (err) { toast("儲存失敗：" + err.message); btn.disabled = false; }
@@ -3984,6 +4041,7 @@ function renderSeasonCalendar() {
         : `📝 ${t.title} 報名中`;
       add(key, label, key === dateKey(regEnd) ? "deadline" : "reg", t.id);
     }
+    termActivityDates(t).forEach((ds) => add(ds, `🏐 ${t.title} 活動日`, "match", t.id));
   });
   let cells = WEEK.map((w) => `<div class="cal-dow">${w}</div>`).join("");
   for (let i = 0; i < firstDow; i++) cells += `<div class="cal-cell empty-cell"></div>`;
@@ -4002,7 +4060,7 @@ function renderSeasonCalendar() {
       <button class="btn btn-small" data-scal-nav="1" type="button">下月 ›</button>
     </div>
     <div class="cal-grid">${cells}</div>
-    <p class="muted">📝 季費報名期間・⏰ 報名截止。</p>`;
+    <p class="muted">📝 季費報名期間・⏰ 報名截止・🏐 活動日。</p>`;
   box.querySelectorAll("[data-scal-nav]").forEach((b) => b.addEventListener("click", () => {
     state.seasonCalMonth = new Date(y, m + Number(b.dataset.scalNav), 1);
     renderSeasonCalendar();
@@ -4030,7 +4088,7 @@ ${t.title}排球推廣季租活動
 ⏰${d(t.startISO)}－${d(t.deadlineISO)}截止
 報名網址：
 ${location.origin}${location.pathname}#season
-⚠️⚠️⚠️注意事項⚠️⚠️⚠️
+${termActivityDates(t).length ? `預計本季日期：${termActivityDatesText(t)}\n` : ""}⚠️⚠️⚠️注意事項⚠️⚠️⚠️
 ${female ? "(1)報名時，優先錄取女性。\n" : ""}(${female ? 2 : 1})成員無法如期參加時，可自行尋找替補人員代為參加，但須告知幹部知悉；亦可由排委統一向外徵請臨打，尤不額外退費。
 (${female ? 3 : 2})當週活動該時段若未滿18人，將由排委統一向外徵請臨打。
 (${female ? 4 : 3})後續臨打費用將採120元(女)/單次、150元(男)/單次，可斟酌考慮。
