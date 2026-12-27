@@ -62,7 +62,7 @@ function termFeeText(term) {
   const t = normalizeTerm(term);
   const base = `排委會會員 ${feeText(t)}`;
   if (t.feeFemaleNonMember == null && t.feeMaleNonMember == null) return base;
-  return `${base}・非會員 女 ${t.feeFemaleNonMember ?? t.feeFemale} 元／男 ${t.feeMaleNonMember ?? t.feeMale} 元`;
+  return `${base}・非會員 ${feeText({ feeFemale: t.feeFemaleNonMember ?? t.feeFemale, feeMale: t.feeMaleNonMember ?? t.feeMale })}`;
 }
 function termNetText(term) { return term.netType ? netLabel(term.netType) : "網別未設定"; }
 // 季費活動日期：YYYY-MM-DD 字串陣列；舊季別無此欄位回空陣列，過濾格式異常值、去重排序。
@@ -3097,7 +3097,7 @@ function tourneyFeeFor(t, signup) {
   return feeOf(t, signup.gender);
 }
 function tourneyFeeText(t) {
-  return `會員免費／非會員女 ${t.feeFemale}・男 ${t.feeMale} 元／現場入會 ${JOIN_FEE} 元`;
+  return `會員免費／非會員 ${feeText(t)}／現場入會 ${JOIN_FEE} 元`;
 }
 function canSeeTournamentTab() {
   if (isAdmin()) return true;
@@ -3546,7 +3546,7 @@ function tourneySignupForm(t, existing = null, manual = false) {
     <div class="field"><label>身分（決定收費，只有管理者看得到）</label>
       <div class="radio-row">
         <label><input type="radio" name="memberType" value="member" ${tourneyMemberType(priv) === "member" && existing ? "checked" : ""}>🎫 季費會員／排委會會員（免費）</label>
-        <label><input type="radio" name="memberType" value="nonmember" ${!existing || tourneyMemberType(priv) === "nonmember" ? "checked" : ""}>非會員（女 ${t.feeFemale}／男 ${t.feeMale} 元）</label>
+        <label><input type="radio" name="memberType" value="nonmember" ${!existing || tourneyMemberType(priv) === "nonmember" ? "checked" : ""}>非會員（${feeText(t)}）</label>
         <label><input type="radio" name="memberType" value="join" ${existing && tourneyMemberType(priv) === "join" ? "checked" : ""}>現場入會（入會費 ${JOIN_FEE} 元）</label>
       </div>
       <p class="muted">現場入會請先填 <a href="${JOIN_FORM_URL}" target="_blank" rel="noopener">📝 加入羅東排委會員表單</a>，入會費 ${JOIN_FEE} 元可匯款回報末五碼或現場繳。</p></div>
@@ -4083,8 +4083,8 @@ ${t.title}排球推廣季租活動
 (4)地點：${t.location}
 (5)使用器材：V300W、標竿、飲水機、廁所、停車空間🏐
 (6)費用：（含部分場地負擔費用及相關設備器材費用）
-  非會員價：女${t.feeFemaleNonMember ?? t.feeFemale}元/時段/季、男${t.feeMaleNonMember ?? t.feeMale}元/時段/季
-  會員價：女${t.feeFemale}元/時段/季、男${t.feeMale}元/時段/季
+  非會員價：${(t.feeFemaleNonMember ?? t.feeFemale) === (t.feeMaleNonMember ?? t.feeMale) ? `${t.feeMaleNonMember ?? t.feeMale}元/時段/季` : `女${t.feeFemaleNonMember ?? t.feeFemale}元/時段/季、男${t.feeMaleNonMember ?? t.feeMale}元/時段/季`}
+  會員價：${t.feeFemale === t.feeMale ? `${t.feeMale}元/時段/季` : `女${t.feeFemale}元/時段/季、男${t.feeMale}元/時段/季`}
 (7)賽制：3隊18人循環賽，或視當週人數情況做調整。
 (8)報名時間：
 ⏰${d(t.startISO)}－${d(t.deadlineISO)}截止
@@ -4313,7 +4313,7 @@ function tourneyAnnounceText(t) {
 (1)比賽日期：${match}
 (2)地點：${t.location || ""}
 (3)員額：${t.capacity}位（6人一組抽籤分組）
-(4)費用：季費會員／羅東排委會會員免費；非會員女${t.feeFemale}元／男${t.feeMale}元；也可選擇現場入會（入會費${JOIN_FEE}元＋常年會費0元），會員可自動通關參與會內辦理的各項賽事（鎮長盃、會內賽、年終賽）、以優惠價格參與活動（排球季打優惠價、周邊商品優惠）、免費參加年末餐敘。入會表單：${JOIN_FORM_URL}
+(4)費用：季費會員／羅東排委會會員免費；非會員${t.feeFemale === t.feeMale ? t.feeMale + "元" : `女${t.feeFemale}元／男${t.feeMale}元`}；也可選擇現場入會（入會費${JOIN_FEE}元＋常年會費0元），會員可自動通關參與會內辦理的各項賽事（鎮長盃、會內賽、年終賽）、以優惠價格參與活動（排球季打優惠價、周邊商品優惠）、免費參加年末餐敘。入會表單：${JOIN_FORM_URL}
 (5)報名時間：
 ⏰${d(t.startISO)}－${d(t.deadlineISO)}截止，額滿候補
 報名網址：
