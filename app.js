@@ -546,6 +546,44 @@ function openModal(title, html) {
   $("#modalTitle").textContent = title;
   $("#modalBody").innerHTML = html;
   $("#modalBackdrop").hidden = false;
+  enhanceTimeInputs();
+}
+/* 時間欄位可手動輸入：選單旁加文字框雙向同步 */
+function enhanceTimeInputs() {
+  document.querySelectorAll('#modalBody input[type="date"], #modalBody input[type="time"], #modalBody input[type="datetime-local"]').forEach((inp) => {
+    if (inp.dataset.manualTime) return;
+    inp.dataset.manualTime = "1";
+    const ph = inp.type === "time" ? "手動輸入 如 18:00" : inp.type === "date" ? "手動輸入 如 2027-01-09" : "手動輸入 如 2027-01-09 18:00";
+    const txt = document.createElement("input");
+    txt.type = "text"; txt.placeholder = ph; txt.className = "manual-time-input";
+    txt.style.cssText = "margin-top:6px;width:100%";
+    txt.value = inp.value ? inp.value.replace("T", " ") : "";
+    inp.insertAdjacentElement("afterend", txt);
+    inp.addEventListener("change", () => { txt.value = inp.value ? inp.value.replace("T", " ") : ""; });
+    const apply = () => {
+      const v = txt.value.trim();
+      if (!v) return;
+      const p2 = (n) => String(n).padStart(2, "0");
+      let m, out = null;
+      if (inp.type === "time") {
+        m = v.match(/^(\d{1,2})[:：]?(\d{2})$/);
+        if (m && +m[1] < 24 && +m[2] < 60) out = `${p2(+m[1])}:${m[2]}`;
+      } else if (inp.type === "date") {
+        m = v.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/) || v.match(/^(\d{4})(\d{2})(\d{2})$/);
+        if (m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31) out = `${m[1]}-${p2(+m[2])}-${p2(+m[3])}`;
+      } else {
+        m = v.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})[ T](\d{1,2})[:：](\d{2})$/);
+        if (m && +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= 31 && +m[4] < 24 && +m[5] < 60)
+          out = `${m[1]}-${p2(+m[2])}-${p2(+m[3])}T${p2(+m[4])}:${m[5]}`;
+      }
+      if (!out) { toast("時間格式不正確，請照範例輸入"); txt.value = inp.value ? inp.value.replace("T", " ") : ""; return; }
+      inp.value = out;
+      txt.value = out.replace("T", " ");
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    txt.addEventListener("change", apply);
+    txt.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); apply(); } });
+  });
 }
 function closeModal() { $("#modalBackdrop").hidden = true; $("#modalBody").innerHTML = ""; }
 $("#modalClose").addEventListener("click", closeModal);
