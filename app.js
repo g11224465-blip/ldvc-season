@@ -4116,7 +4116,7 @@ ${t.title}排球推廣季租活動
 (4)地點：${t.location}
 (5)使用器材：V300W、標竿、飲水機、廁所、停車空間🏐
 (6)費用：（含部分場地負擔費用及相關設備器材費用）
-      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")),
+  非會員價：${(t.feeFemaleNonMember ?? t.feeFemale) === (t.feeMaleNonMember ?? t.feeMale) ? `${t.feeMaleNonMember ?? t.feeMale}元/時段/季` : `女${t.feeFemaleNonMember ?? t.feeFemale}元/時段/季、男${t.feeMaleNonMember ?? t.feeMale}元/時段/季`}
   會員價：${t.feeFemale === t.feeMale ? `${t.feeMale}元/時段/季` : `女${t.feeFemale}元/時段/季、男${t.feeMale}元/時段/季`}
 (7)賽制：3隊18人循環賽，或視當週人數情況做調整。
 (8)報名時間：
