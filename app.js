@@ -1633,6 +1633,8 @@ function termForm(existing = null, isCopy = false) {
       <div class="field"><label>男生季費・排委會會員價（元）</label><input type="number" name="feeMale" required min="0" max="100000" value="${d.feeMale}"></div>
       <div class="field"><label>女生季費・非會員價（元）</label><input type="number" name="feeFemaleNonMember" min="0" max="100000" value="${d.feeFemaleNonMember ?? d.feeFemale}"></div>
       <div class="field"><label>男生季費・非會員價（元）</label><input type="number" name="feeMaleNonMember" min="0" max="100000" value="${d.feeMaleNonMember ?? d.feeMale}"></div>
+      <div class="field"><label>臨打單次費用・女（元）</label><input type="number" name="dropinFeeFemale" min="0" max="10000" value="${d.dropinFeeFemale ?? (d.netType === "male" ? 150 : 120)}"></div>
+      <div class="field"><label>臨打單次費用・男（元）</label><input type="number" name="dropinFeeMale" min="0" max="10000" value="${d.dropinFeeMale ?? 150}"></div>
       <div class="field"><label>狀態</label><select name="status">
         <option value="draft" ${d.status === "draft" ? "selected" : ""}>尚未開放（預建）</option>
         <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
@@ -1696,7 +1698,7 @@ function termForm(existing = null, isCopy = false) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const data = { title: fd.get("title").trim(), netType: fd.get("netType"), capacity: Number(fd.get("capacity")),
-      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")), feeFemaleNonMember: Number(fd.get("feeFemaleNonMember") || fd.get("feeFemale")), feeMaleNonMember: Number(fd.get("feeMaleNonMember") || fd.get("feeMale")),
+      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")), feeFemaleNonMember: Number(fd.get("feeFemaleNonMember") || fd.get("feeFemale")), feeMaleNonMember: Number(fd.get("feeMaleNonMember") || fd.get("feeMale")), dropinFeeFemale: Number(fd.get("dropinFeeFemale") ?? 120), dropinFeeMale: Number(fd.get("dropinFeeMale") ?? 150),
       status: fd.get("status"), location: fd.get("location").trim(),
       scheduleDesc: fd.get("scheduleDesc").trim(),
       activityDates: [...selectedDates].sort(),
@@ -4091,7 +4093,7 @@ ${location.origin}${location.pathname}#season
 ${termActivityDates(t).length ? `預計本季日期：${termActivityDatesText(t)}\n` : ""}⚠️⚠️⚠️注意事項⚠️⚠️⚠️
 ${female ? "(1)報名時，優先錄取女性。\n" : ""}(${female ? 2 : 1})成員無法如期參加時，可自行尋找替補人員代為參加，但須告知幹部知悉；亦可由排委統一向外徵請臨打，尤不額外退費。
 (${female ? 3 : 2})當週活動該時段若未滿18人，將由排委統一向外徵請臨打。
-(${female ? 4 : 3})後續臨打費用將採${female ? "120元(女)/單次、150元(男)/單次" : "150元/單次（不分男女）"}，可斟酌考慮。
+(${female ? 4 : 3})後續臨打費用將採${(t.dropinFeeFemale ?? (female ? 120 : 150)) === (t.dropinFeeMale ?? 150) ? `${t.dropinFeeMale ?? 150}元/單次（不分男女）` : `${t.dropinFeeFemale ?? 120}元(女)/單次、${t.dropinFeeMale ?? 150}元(男)/單次`}，可斟酌考慮。
 (${female ? 5 : 4})填寫表單後，實際報名成功需完成繳費（匯款後回報帳號末5碼或私訊粉專），經確認後始完成報名。
 (${female ? 6 : 5})請務必同意遵守場地使用規範。
 (${female ? 7 : 6})活動最終解釋權力歸本會所有。
