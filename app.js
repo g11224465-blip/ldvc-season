@@ -644,6 +644,24 @@ function notifyAdminByEmail(session, data, seq, uidOverride = null) {
       location: session.location }) }).catch(() => {});
 }
 
+/* 季費／會內賽確認信＋管理員通知（Apps Script 查證後寄，失敗不影響報名） */
+function postNotify(payload) {
+  const endpoint = window.NOTIFY_ENDPOINT;
+  if (!endpoint || DEMO) return;
+  fetch(endpoint, { method: "POST", mode: "no-cors",
+    headers: { "Content-Type": "text/plain" }, body: JSON.stringify(payload) }).catch(() => {});
+}
+function notifySeasonSignup(term, data, seq) {
+  postNotify({ type: "season-confirm", signupId: `${term.id}_${state.user.uid}`,
+    termId: term.id, contact: data.contact,
+    statusText: seq <= term.capacity ? `正式名單（第 ${seq} 位）` : `候補（第 ${seq - term.capacity} 位）` });
+}
+function notifyTourneySignup(t, data, seq) {
+  postNotify({ type: "tourney-confirm", signupId: `${t.id}_${state.user.uid}`,
+    tournamentId: t.id, contact: data.contact,
+    statusText: seq <= t.capacity ? `正式名單（第 ${seq} 位）` : `候補（第 ${seq - t.capacity} 位）` });
+}
+
 function signupForm(session, existing = null, manual = false) {
   const priv = existing ? privateOf(existing.id) : null;
   const { confirmed } = roster(session);
@@ -1396,6 +1414,12 @@ async function opSeasonSignup(term, { name, gender, level, contact, note }, manu
   return seq;
 }
 async function opSeasonCancel(signup) {
+  const term = state.seasonTerms.find((t) => t.id === signup.termId);
+  let promoted = null;
+  if (term) {
+    const { confirmed, waitlist } = seasonRoster(term);
+    if (confirmed.some((s) => s.id === signup.id) && waitlist.length) promoted = waitlist[0];
+  }
   if (DEMO) {
     state.seasonPublic = state.seasonPublic.filter((x) => x.id !== signup.id);
     state.seasonPrivate = state.seasonPrivate.filter((x) => x.id !== signup.id);
@@ -1406,6 +1430,7 @@ async function opSeasonCancel(signup) {
   batch.delete(F.doc(db, "season_signups_public", signup.id));
   batch.delete(F.doc(db, "season_signups_private", signup.id));
   await batch.commit();
+  if (promoted) postNotify({ type: "season-promoted", signupId: promoted.id, termId: term.id });
 }
 async function opSeasonUpdate(signup, { name, gender, level, contact, note }) {
   if (DEMO) {
@@ -1604,6 +1629,7 @@ function seasonSignupForm(term, existing = null, manual = false) {
       else {
         const seq = await opSeasonSignup(term, data,
           manual ? "manual-" + Math.random().toString(36).slice(2, 10) : null);
+        if (!manual) notifySeasonSignup(term, data, seq);
         toast(seq <= term.capacity ? "季費報名成功，正式名單見！" : "已排入候補，有人取消會自動遞補");
       }
       closeModal(); renderSeasonView();
@@ -3159,6 +3185,12 @@ async function opTourneySignup(t, { name, gender, level, contact, note, memberTy
   return seq;
 }
 async function opTourneyCancel(signup) {
+  const t = state.tournaments.find((x) => x.id === signup.tournamentId);
+  let promoted = null;
+  if (t) {
+    const { confirmed, waitlist } = tourneyRoster(t);
+    if (confirmed.some((s) => s.id === signup.id) && waitlist.length) promoted = waitlist[0];
+  }
   if (DEMO) {
     state.tourneyPublic = state.tourneyPublic.filter((x) => x.id !== signup.id);
     state.tourneyPrivate = state.tourneyPrivate.filter((x) => x.id !== signup.id);
@@ -3169,6 +3201,7 @@ async function opTourneyCancel(signup) {
   batch.delete(F.doc(db, "tournament_signups_public", signup.id));
   batch.delete(F.doc(db, "tournament_signups_private", signup.id));
   await batch.commit();
+  if (promoted) postNotify({ type: "tourney-promoted", signupId: promoted.id, tournamentId: t.id });
 }
 async function opTourneyUpdate(signup, { name, gender, level, contact, note, memberType }) {
   if (DEMO) {
@@ -3576,6 +3609,7 @@ function tourneySignupForm(t, existing = null, manual = false) {
       else {
         const seq = await opTourneySignup(t, data,
           manual ? "manual-" + Math.random().toString(36).slice(2, 10) : null);
+        if (!manual) notifyTourneySignup(t, data, seq);
         toast(seq <= t.capacity ? "會內賽報名成功，正式名單見！" : "已排入候補，有人取消會自動遞補");
       }
       closeModal(); renderSeasonView();

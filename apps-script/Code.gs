@@ -48,6 +48,10 @@ function doPost(e) {
     if (data.type === 'ai') return handleAi_(data);
     if (data.type === 'promoted') return handlePromoted_(data);
     if (data.type === 'confirm') return handleConfirm_(data);
+    if (data.type === 'season-confirm') return handleSeasonConfirm_(data);
+    if (data.type === 'tourney-confirm') return handleTourneyConfirm_(data);
+    if (data.type === 'season-promoted') return handleSeasonPromoted_(data);
+    if (data.type === 'tourney-promoted') return handleTourneyPromoted_(data);
     if (data.type === 'open-notify') return handleOpenNotify_(data);
     var signupId = String(data.signupId || '');
     if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId)) return reply_('bad id');
@@ -289,4 +293,177 @@ function handleConfirm_(data) {
     '如需取消，請用同一台裝置開啟網站取消報名。');
   props.setProperty('confirm:' + signupId, '1');
   return reply_('ok');
+}
+
+
+// ---------- 季費／會內賽確認信＋管理員通知 ----------
+// 查證公開報名與季別/比賽存在，費用與狀態以 Firestore 資料計算（不信任前端傳值），
+// 同一筆只寄一次；匿名無 email 只寄管理員通知。每日上限與臨打通知共用 count。
+function mailQuotaOk_(props) {
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  var count = Number(props.getProperty('count:' + today) || 0);
+  if (count >= 50) return null;
+  return { key: 'count:' + today, count: count };
+}
+function num_(doc, k) { var v = field_(doc, k); return v === '' ? null : Number(v); }
+function feePairText_(female, male) {
+  return female === male ? male + ' 元' : '女 ' + female + ' 元／男 ' + male + ' 元';
+}
+function statusOf_(pub, parent) {
+  var seq = num_(pub, 'seq'), cap = num_(parent, 'capacity') || 0;
+  return seq !== null && seq <= cap
+    ? '正式名單（第 ' + seq + ' 位）' : '候補（第 ' + (seq - cap) + ' 位）';
+}
+function activityDatesText_(term) {
+  var f = term && term.fields && term.fields.activityDates;
+  var vals = (f && f.arrayValue && f.arrayValue.values) || [];
+  var dates = vals.map(function (v) { return v.stringValue || ''; })
+    .filter(function (s) { return /^\d{4}-\d{2}-\d{2}$/.test(s); }).sort();
+  return dates.map(function (s) {
+    return Number(s.slice(5, 7)) + '/' + Number(s.slice(8, 10));
+  }).join('、');
+}
+
+function handleSeasonConfirm_(data) {
+  var signupId = String(data.signupId || ''), termId = String(data.termId || '');
+  if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId) ||
+      !/^[A-Za-z0-9_-]{3,200}$/.test(termId)) return reply_('bad id');
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('season-confirm:' + signupId)) return reply_('already');
+  var pub = fsFetch_('season_signups_public/' + encodeURIComponent(signupId));
+  if (!pub.fields || field_(pub, 'termId') !== termId) return reply_('not found');
+  var term = fsFetch_('season_terms/' + encodeURIComponent(termId));
+  if (!term.fields) return reply_('term not found');
+  var quota = mailQuotaOk_(props);
+  if (!quota) return reply_('daily limit');
+  var priv = fsFetch_('season_signups_private/' + encodeURIComponent(signupId));
+  var name = field_(pub, 'name');
+  var gender = field_(pub, 'gender') === 'female' ? '女' : '男';
+  var title = field_(term, 'title');
+  var net = field_(term, 'netType') === 'female' ? '女網'
+    : field_(term, 'netType') === 'male' ? '男網' : '網別未設定';
+  var feeF = num_(term, 'feeFemale') || 0, feeM = num_(term, 'feeMale') || 0;
+  var feeFnm = num_(term, 'feeFemaleNonMember'), feeMnm = num_(term, 'feeMaleNonMember');
+  var feeText = '排委會會員 ' + feePairText_(feeF, feeM) +
+    (feeFnm === null && feeMnm === null ? ''
+      : '・非會員 ' + feePairText_(feeFnm === null ? feeF : feeFnm,
+                                    feeMnm === null ? feeM : feeMnm));
+  var dates = activityDatesText_(term);
+  var status = statusOf_(pub, term);
+  var sent = 0;
+  var email = field_(priv, 'email');
+  if (email) {
+    sendMail_(email, '季費報名成功：' + title,
+      name + ' 你好，季費報名成功！\n' +
+      '季別：' + title + '（' + net + '）\n' +
+      (field_(term, 'scheduleDesc') ? '活動時間：' + field_(term, 'scheduleDesc') + '\n' : '') +
+      (dates ? '活動日期：' + dates + '\n' : '') +
+      '地點：' + field_(term, 'location') + '\n' +
+      '狀態：' + status + '\n' +
+      '季費：' + feeText + '\n' +
+      '繳費：台北富邦銀行（012）81680002204882，轉帳後請到網站「回報繳費」填末五碼，或現場繳費。\n' +
+      '如需取消，請用同一台裝置開啟網站取消報名。');
+    sent++;
+  }
+  var contact = String(data.contact || '').slice(0, 80);
+  MailApp.sendEmail(ADMIN_EMAIL, '新季費報名：' + name + '（' + title + '）',
+    ['有新的季費報名！', '',
+     '季別：' + title + '（' + net + '）',
+     '姓名：' + name + '（' + gender + '）',
+     '狀態：' + status,
+     contact ? '聯絡方式：' + contact : '',
+     '', '查看名單：' + SITE_URL + '#season']
+      .filter(function (line) { return line !== ''; }).join('\n'));
+  sent++;
+  props.setProperty('season-confirm:' + signupId, '1');
+  props.setProperty(quota.key, String(quota.count + sent));
+  return reply_('ok');
+}
+
+function handleTourneyConfirm_(data) {
+  var signupId = String(data.signupId || ''), tid = String(data.tournamentId || '');
+  if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId) ||
+      !/^[A-Za-z0-9_-]{3,200}$/.test(tid)) return reply_('bad id');
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('tourney-confirm:' + signupId)) return reply_('already');
+  var pub = fsFetch_('tournament_signups_public/' + encodeURIComponent(signupId));
+  if (!pub.fields || field_(pub, 'tournamentId') !== tid) return reply_('not found');
+  var t = fsFetch_('tournaments/' + encodeURIComponent(tid));
+  if (!t.fields) return reply_('tournament not found');
+  var quota = mailQuotaOk_(props);
+  if (!quota) return reply_('daily limit');
+  var priv = fsFetch_('tournament_signups_private/' + encodeURIComponent(signupId));
+  var name = field_(pub, 'name');
+  var gender = field_(pub, 'gender') === 'female' ? '女' : '男';
+  var title = field_(t, 'title');
+  var memberType = field_(priv, 'memberType') || 'nonmember';
+  var feeF = num_(t, 'feeFemale') || 0, feeM = num_(t, 'feeMale') || 0;
+  var identity = memberType === 'member' ? '季費會員／排委會會員（免費）'
+    : memberType === 'join' ? '現場入會（入會費 500 元）'
+    : '非會員（' + feePairText_(feeF, feeM) + '）';
+  var matchStart = field_(t, 'matchStartDate'), matchEnd = field_(t, 'matchEndDate');
+  var matchText = matchStart
+    ? matchStart + (matchEnd && matchEnd !== matchStart ? ' 至 ' + matchEnd : '') : '';
+  var status = statusOf_(pub, t);
+  var sent = 0;
+  var email = field_(priv, 'email');
+  if (email) {
+    sendMail_(email, '會內賽報名成功：' + title,
+      name + ' 你好，會內賽報名成功！\n' +
+      '比賽：' + title + '\n' +
+      (matchText ? '比賽日期：' + matchText + '\n' : '') +
+      '地點：' + field_(t, 'location') + '\n' +
+      '狀態：' + status + '\n' +
+      '身分與費用：' + identity + '\n' +
+      (memberType === 'member'
+        ? '會員免費參賽，準時到場即可。\n'
+        : '繳費：台北富邦銀行（012）81680002204882，轉帳後請到網站「回報繳費」填末五碼，或現場繳費。\n') +
+      '如需取消，請用同一台裝置開啟網站取消報名。');
+    sent++;
+  }
+  var contact = String(data.contact || '').slice(0, 80);
+  MailApp.sendEmail(ADMIN_EMAIL, '新會內賽報名：' + name + '（' + title + '）',
+    ['有新的會內賽報名！', '',
+     '比賽：' + title,
+     '姓名：' + name + '（' + gender + '）',
+     '身分：' + identity,
+     '狀態：' + status,
+     contact ? '聯絡方式：' + contact : '',
+     '', '查看名單：' + SITE_URL + '#tournament']
+      .filter(function (line) { return line !== ''; }).join('\n'));
+  sent++;
+  props.setProperty('tourney-confirm:' + signupId, '1');
+  props.setProperty(quota.key, String(quota.count + sent));
+  return reply_('ok');
+}
+
+// 季費／會內賽候補遞補通知：查證報名存在且已在正式名額內，寄信給本人（同一筆只寄一次）
+function handlePromotedGeneric_(data, pubColl, privColl, parentColl, parentKey, label, keyPrefix) {
+  var signupId = String(data.signupId || ''), parentId = String(data[parentKey] || '');
+  if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId) ||
+      !/^[A-Za-z0-9_-]{3,200}$/.test(parentId)) return reply_('bad id');
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty(keyPrefix + signupId)) return reply_('already');
+  var pub = fsFetch_(pubColl + '/' + encodeURIComponent(signupId));
+  if (!pub.fields || field_(pub, parentKey) !== parentId) return reply_('not found');
+  var parent = fsFetch_(parentColl + '/' + encodeURIComponent(parentId));
+  if (!parent.fields) return reply_('parent not found');
+  var seq = num_(pub, 'seq'), cap = num_(parent, 'capacity') || 0;
+  if (seq === null || seq > cap) return reply_('not promoted');
+  var priv = fsFetch_(privColl + '/' + encodeURIComponent(signupId));
+  var email = field_(priv, 'email');
+  if (!email) return reply_('no email');
+  sendMail_(email, '候補遞補成功：' + field_(parent, 'title') + '（' + label + '）',
+    field_(pub, 'name') + ' 你好，你已從候補遞補為正式名單！' +
+    '請於 2 小時內回覆確認參加，逾時名額可能釋出。記得準時到場喔！');
+  props.setProperty(keyPrefix + signupId, '1');
+  return reply_('ok');
+}
+function handleSeasonPromoted_(data) {
+  return handlePromotedGeneric_(data, 'season_signups_public', 'season_signups_private',
+    'season_terms', 'termId', '季費', 'season-promoted:');
+}
+function handleTourneyPromoted_(data) {
+  return handlePromotedGeneric_(data, 'tournament_signups_public', 'tournament_signups_private',
+    'tournaments', 'tournamentId', '會內賽', 'tourney-promoted:');
 }
