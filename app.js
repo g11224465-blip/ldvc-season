@@ -715,10 +715,10 @@ function signupForm(session, existing = null, manual = false) {
         <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（${session.feeFemale} 元）</label>
         <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（${session.feeMale} 元）</label>
       </div></div>
-    <div class="field"><label>程度（分隊參考）</label>
+    ${isAdmin() ? `<div class="field"><label>程度（分隊參考，僅管理員）</label>
       <div class="radio-row">
         ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
-      </div></div>
+      </div></div>` : `<input type="hidden" name="level" value="${esc(priv?.level || existing?.level || "中階")}">`}
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
     ${!existing && !manual ? `<div class="field"><label>同行朋友（幫朋友一起報名，選填）</label>
@@ -1642,10 +1642,10 @@ function seasonSignupForm(term, existing = null, manual = false) {
         <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（會員 ${normalizeTerm(term).feeFemale}／非會員 ${normalizeTerm(term).feeFemaleNonMember ?? normalizeTerm(term).feeFemale} 元）</label>
         <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（會員 ${normalizeTerm(term).feeMale}／非會員 ${normalizeTerm(term).feeMaleNonMember ?? normalizeTerm(term).feeMale} 元）</label>
       </div></div>
-    <div class="field"><label>程度（分隊參考）</label>
+    ${isAdmin() ? `<div class="field"><label>程度（分隊參考，僅管理員）</label>
       <div class="radio-row">
         ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
-      </div></div>
+      </div></div>` : `<input type="hidden" name="level" value="${esc(priv?.level || existing?.level || "中階")}">`}
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
     <div class="field"><label>備註（選填）</label>
@@ -3620,10 +3620,10 @@ function tourneySignupForm(t, existing = null, manual = false) {
         <label><input type="radio" name="memberType" value="join" ${existing && tourneyMemberType(priv) === "join" ? "checked" : ""}>現場入會（入會費 ${JOIN_FEE} 元）</label>
       </div>
       <p class="muted">現場入會請先填 <a href="${JOIN_FORM_URL}" target="_blank" rel="noopener">📝 加入羅東排委會員表單</a>，入會費 ${JOIN_FEE} 元可匯款回報末五碼或現場繳。</p></div>
-    <div class="field"><label>程度（抽籤分組參考，不公開）</label>
+    ${isAdmin() ? `<div class="field"><label>程度（抽籤分組參考，僅管理員）</label>
       <div class="radio-row">
         ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
-      </div></div>
+      </div></div>` : `<input type="hidden" name="level" value="${esc(priv?.level || "中階")}">`}
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
     <div class="field"><label>備註（選填）</label>
