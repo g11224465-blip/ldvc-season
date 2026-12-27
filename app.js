@@ -609,7 +609,7 @@ function rosterHTML(session) {
     else if (isAdmin()) actions.push(`<button class="btn btn-small btn-danger" data-act="cancel-admin" data-id="${s.id}">移除</button>`);
     return `<li class="${mine ? "mine" : ""}">
       <span class="row-actions">${actions.join("")}</span>
-      ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${(isAdmin() || mine) && (priv?.level || s.level) ? ` <span class="tag">${esc(priv?.level || s.level)}</span>` : ""}
+      ${esc(s.name)} <span class="tag ${s.gender === "female" ? "f" : "m"}">${s.gender === "female" ? "女" : "男"}</span>${isAdmin() && (priv?.level || s.level) ? ` <span class="tag">${esc(priv?.level || s.level)}</span>` : ""}
       ${mine ? `<span class="tag">我</span>` : ""}${isAdmin() && noShowCount(s.name) >= 2 ? `<span class="tag" style="background:#fee2e2">⚠️ 放鳥${noShowCount(s.name)}次</span>` : ""}${isAdmin() && promotedMap()[s.id] && Date.now() - promotedMap()[s.id] > 2*3600*1000 ? `<span class="tag" style="background:#fef3c7">⏰ 遞補逾2小時未確認</span>` : ""}${adminBits}
     </li>`;
   };
@@ -715,10 +715,10 @@ function signupForm(session, existing = null, manual = false) {
         <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（${session.feeFemale} 元）</label>
         <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（${session.feeMale} 元）</label>
       </div></div>
-    ${isAdmin() ? `<div class="field"><label>程度（分隊參考，僅管理員）</label>
+    <div class="field"><label>程度（分隊參考，不公開）</label>
       <div class="radio-row">
         ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
-      </div></div>` : `<input type="hidden" name="level" value="${esc(priv?.level || existing?.level || "中階")}">`}
+      </div></div>
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
     ${!existing && !manual ? `<div class="field"><label>同行朋友（幫朋友一起報名，選填）</label>
@@ -1579,7 +1579,7 @@ function seasonTermCard(term) {
         ${isMine ? `<button class="btn btn-small btn-danger" data-term-cancel="${esc(x.id)}" type="button">取消我的報名</button>`
           : isAdmin() ? `<button class="btn btn-small btn-danger" data-term-remove="${esc(x.id)}" type="button">移除</button>` : ""}
       </span>
-      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${isAdmin() && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
       ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
       <div class="checks"><label><input type="checkbox" data-term-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（會員價 ${feeOf(normalizeTerm(term), x.gender)} 元）</label>
       ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
@@ -1642,10 +1642,10 @@ function seasonSignupForm(term, existing = null, manual = false) {
         <label><input type="radio" name="gender" value="female" ${existing?.gender === "female" ? "checked" : ""}>女（會員 ${normalizeTerm(term).feeFemale}／非會員 ${normalizeTerm(term).feeFemaleNonMember ?? normalizeTerm(term).feeFemale} 元）</label>
         <label><input type="radio" name="gender" value="male" ${!existing || existing.gender === "male" ? "checked" : ""}>男（會員 ${normalizeTerm(term).feeMale}／非會員 ${normalizeTerm(term).feeMaleNonMember ?? normalizeTerm(term).feeMale} 元）</label>
       </div></div>
-    ${isAdmin() ? `<div class="field"><label>程度（分隊參考，僅管理員）</label>
+    <div class="field"><label>程度（分隊參考，不公開）</label>
       <div class="radio-row">
         ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || existing?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
-      </div></div>` : `<input type="hidden" name="level" value="${esc(priv?.level || existing?.level || "中階")}">`}
+      </div></div>
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
     <div class="field"><label>備註（選填）</label>
@@ -3550,7 +3550,7 @@ function tourneyCard(t) {
         ${isMine ? `<button class="btn btn-small btn-danger" data-tourney-cancel="${esc(x.id)}" type="button">取消我的報名</button>`
           : isAdmin() ? `<button class="btn btn-small btn-danger" data-tourney-remove="${esc(x.id)}" type="button">移除</button>` : ""}
       </span>
-      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}${isAdmin() && priv ? ` <span class="tag">${MEMBER_TYPE_LABEL[tourneyMemberType(priv)]}</span>` : ""}
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${isAdmin() && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}${isAdmin() && priv ? ` <span class="tag">${MEMBER_TYPE_LABEL[tourneyMemberType(priv)]}</span>` : ""}
       ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
       ${tourneyMemberType(priv) === "member" ? `<div class="checks"><span class="tag">🎫 會員免費</span></div>`
         : `<div class="checks"><label><input type="checkbox" data-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${tourneyFeeFor(t, x)} 元）</label>
@@ -3620,10 +3620,10 @@ function tourneySignupForm(t, existing = null, manual = false) {
         <label><input type="radio" name="memberType" value="join" ${existing && tourneyMemberType(priv) === "join" ? "checked" : ""}>現場入會（入會費 ${JOIN_FEE} 元）</label>
       </div>
       <p class="muted">現場入會請先填 <a href="${JOIN_FORM_URL}" target="_blank" rel="noopener">📝 加入羅東排委會員表單</a>，入會費 ${JOIN_FEE} 元可匯款回報末五碼或現場繳。</p></div>
-    ${isAdmin() ? `<div class="field"><label>程度（抽籤分組參考，僅管理員）</label>
+    <div class="field"><label>程度（抽籤分組參考，不公開）</label>
       <div class="radio-row">
         ${["初學","中階","進階"].map((l) => `<label><input type="radio" name="level" value="${l}" ${(priv?.level || "中階") === l ? "checked" : ""}>${l}</label>`).join("")}
-      </div></div>` : `<input type="hidden" name="level" value="${esc(priv?.level || "中階")}">`}
+      </div></div>
     <div class="field"><label>聯絡方式（只有管理者看得到）</label>
       <input type="text" name="contact" required maxlength="60" value="${esc(priv?.contact || "")}" placeholder="LINE ID 或手機"></div>
     <div class="field"><label>備註（選填）</label>
@@ -4316,7 +4316,7 @@ function showTermRoster(term) {
         ${isMine || isAdmin() ? `<button class="btn btn-small" data-m-term-edit="${esc(x.id)}" type="button">編輯</button>` : ""}
         ${isMine ? `<button class="btn btn-small" data-m-term-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
       </span>
-      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${isAdmin() && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}
       ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
       <div class="checks"><label><input type="checkbox" data-m-term-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（會員價 ${feeOf(normalizeTerm(term), x.gender)} 元）</label>
       ${priv.payLast5 ? `<span class="tag">末五碼 ${esc(priv.payLast5)}</span>` : ""}</div>` : ""}
@@ -4349,7 +4349,7 @@ function showTourneyRoster(t) {
         ${isMine || isAdmin() ? `<button class="btn btn-small" data-m-tourney-edit="${esc(x.id)}" type="button">編輯</button>` : ""}
         ${isMine && tourneyMemberType(priv) !== "member" ? `<button class="btn btn-small" data-m-tourney-pay="${esc(x.id)}" type="button">💳 回報繳費</button>` : ""}
       </span>
-      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${(isAdmin() || isMine) && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}${isAdmin() && priv ? ` <span class="tag">${MEMBER_TYPE_LABEL[tourneyMemberType(priv)]}</span>` : ""}
+      ${esc(x.name)} <span class="tag ${x.gender === "female" ? "f" : "m"}">${x.gender === "female" ? "女" : "男"}</span>${isAdmin() && priv?.level ? ` <span class="tag">${esc(priv.level)}</span>` : ""}${isAdmin() && priv ? ` <span class="tag">${MEMBER_TYPE_LABEL[tourneyMemberType(priv)]}</span>` : ""}
       ${isAdmin() && priv ? `<div class="sub">聯絡：${esc(priv.contact || "—")}${priv.note ? `・備註：${esc(priv.note)}` : ""}</div>
       ${tourneyMemberType(priv) === "member" ? `<div class="checks"><span class="tag">🎫 會員免費</span></div>`
         : `<div class="checks"><label><input type="checkbox" data-m-tourney-paid="${esc(x.id)}" ${priv.paid ? "checked" : ""}> 已繳費（${tourneyFeeFor(t, x)} 元）</label>
