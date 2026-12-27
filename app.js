@@ -3633,8 +3633,7 @@ function tournamentForm(existing = null) {
         <option value="open" ${d.status === "open" ? "selected" : ""}>開放報名</option>
         <option value="closed" ${d.status === "closed" ? "selected" : ""}>關閉報名</option>
       </select></div>
-      <div class="field"><label>女生費用（元）</label><input type="number" name="feeFemale" required min="0" max="100000" value="${d.feeFemale}"></div>
-      <div class="field"><label>男生費用（元）</label><input type="number" name="feeMale" required min="0" max="100000" value="${d.feeMale}"></div>
+      <div class="field"><label>非會員費用（元，不分性別）</label><input type="number" name="feeNonMember" required min="0" max="100000" value="${d.feeMale ?? d.feeFemale ?? 0}"></div>
       <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
       <div class="field"><label>備註（選填）</label><input type="text" name="note" maxlength="300" value="${esc(d.note || "")}"></div>
       <div class="field"><label>報名開始</label><input type="datetime-local" name="start" required value="${local(d.startISO)}"></div>
@@ -3652,7 +3651,7 @@ function tournamentForm(existing = null) {
     e.preventDefault();
     const fd = new FormData(e.target);
     const data = { title: fd.get("title").trim(), capacity: Number(fd.get("capacity")),
-      feeFemale: Number(fd.get("feeFemale")), feeMale: Number(fd.get("feeMale")),
+      feeFemale: Number(fd.get("feeNonMember")), feeMale: Number(fd.get("feeNonMember")),
       status: fd.get("status"), location: fd.get("location").trim(), note: fd.get("note").trim(),
       startISO: new Date(fd.get("start")).toISOString(),
       deadlineISO: new Date(fd.get("deadline")).toISOString(),
