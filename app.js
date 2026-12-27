@@ -1668,7 +1668,6 @@ function termForm(existing = null, isCopy = false) {
       </select></div>
       <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="${esc(d.location)}"></div>
       <div class="field"><label>報名開始</label><input type="datetime-local" name="start" required value="${local(d.startISO)}"></div>
-      <div class="field"><label><input type="checkbox" name="seasonDeduct" ${d.seasonDeduct === false ? "" : "checked"}> 季費出席自動扣缺額（取消勾選＝名額完全手動設定）</label></div>
     <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${local(d.deadlineISO)}"></div>
     </div>
     <div class="field"><label>活動時間說明</label>
