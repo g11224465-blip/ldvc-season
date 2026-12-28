@@ -11,7 +11,7 @@ const DEMO = !cfg.apiKey || cfg.apiKey.includes("REPLACE");
 const ADMIN_EMAILS = (window.ADMIN_EMAILS || []).filter((e) => e && !e.includes("REPLACE"));
 
 const state = {
-  sessions: [],          // {id,title,date,startTime,endTime,location,netType,capacity,feeMale,feeFemale,formatDesc,note,status,deadlineISO,nextSeq}
+  sessions: [],          // {id,title,date,startTime,endTime,location,netType,capacity,feeMale,feeFemale,formatDesc,note,status,startISO,deadlineISO,nextSeq}
   publicSignups: [],     // {id,sessionId,uid,name,gender,seq}
   privateSignups: [],    // {id,sessionId,uid,contact,note,paid,attended}（只有本人或管理者拿得到）
   user: null,            // {uid,email,isAdmin}
@@ -88,8 +88,16 @@ function roster(session) {
 function isPast(session) {
   return new Date(`${session.date}T${session.endTime || "23:59"}:00`) < new Date();
 }
+function signupNotStarted(session) {
+  return !!session.startISO && new Date(session.startISO) > new Date();
+}
+function fmtSignupDT(iso) {
+  const d = new Date(iso), p2 = (n) => String(n).padStart(2, "0");
+  return `${d.getMonth() + 1}/${d.getDate()} ${p2(d.getHours())}:${p2(d.getMinutes())}`;
+}
 function signupOpen(session) {
-  return session.status === "open" && !isPast(session) && new Date(session.deadlineISO) > new Date();
+  return session.status === "open" && !isPast(session) && !signupNotStarted(session)
+    && new Date(session.deadlineISO) > new Date();
 }
 function mySignup(sessionId) {
   if (!state.user) return null;
@@ -108,6 +116,7 @@ function announcement(session) {
   ];
   if (session.formatDesc) lines.push(`●賽制：${session.formatDesc}`);
   lines.push(`●費用：${feeText(session)}`);
+  if (session.startISO) lines.push(`●報名：${fmtSignupDT(session.startISO)} 開放，${fmtSignupDT(session.deadlineISO)} 截止`);
   lines.push(`●報名：${location.href.split("#")[0]}`);
   return lines.join("\n");
 }
@@ -263,7 +272,9 @@ async function initFirebase() {
   F.onSnapshot(F.query(F.collection(db, "sessions"), F.where("date", ">=", cutoffStr), F.orderBy("date")), (snap) => {
     state.sessions = snap.docs.map((d) => {
       const v = d.data();
-      return { id: d.id, ...v, deadlineISO: v.deadlineTs?.toDate ? v.deadlineTs.toDate().toISOString() : new Date().toISOString() };
+      return { id: d.id, ...v,
+        startISO: v.startTs?.toDate ? v.startTs.toDate().toISOString() : null,
+        deadlineISO: v.deadlineTs?.toDate ? v.deadlineTs.toDate().toISOString() : new Date().toISOString() };
     });
     subscribeSignups();
     render();
@@ -329,6 +340,8 @@ async function opSignup(session, { name, gender, level, contact, note }, manualU
   const uid = manualUid || state.user.uid;
   const id = `${session.id}_${uid}`;
   if (DEMO) {
+    if (signupNotStarted(session) && !isAdmin())
+      throw new Error(`尚未開始報名（${fmtSignupDT(session.startISO)} 開放）`);
     if (state.publicSignups.some((s) => s.id === id)) throw new Error("你已經報名這場了");
     const seq = session.nextSeq;
     session.nextSeq += 1;
@@ -347,6 +360,8 @@ async function opSignup(session, { name, gender, level, contact, note }, manualU
     if (!sSnap.exists()) throw new Error("場次不存在");
     const s = sSnap.data();
     if (s.status !== "open" || s.deadlineTs.toDate() <= new Date()) throw new Error("這場已截止報名");
+    if (s.startTs && s.startTs.toDate() > new Date() && !isAdmin())
+      throw new Error(`尚未開始報名（${fmtSignupDT(s.startTs.toDate().toISOString())} 開放）`);
     if (pubSnap.exists()) throw new Error("你已經報名這場了");
     seq = s.nextSeq;
     tx.set(pubRef, { sessionId: session.id, uid, name, gender, seq, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp() });
@@ -417,6 +432,9 @@ async function opSaveSession(data, existingId = null) {
   const { F, db } = fb;
   const payload = { ...data, deadlineTs: F.Timestamp.fromDate(new Date(data.deadlineISO)), updatedAt: F.serverTimestamp() };
   delete payload.deadlineISO;
+  if (data.startISO) payload.startTs = F.Timestamp.fromDate(new Date(data.startISO));
+  else if (existingId) payload.startTs = F.deleteField();
+  delete payload.startISO;
   if (existingId) await F.updateDoc(F.doc(db, "sessions", existingId), payload);
   else await F.addDoc(F.collection(db, "sessions"), { ...payload, nextSeq: 1, createdAt: F.serverTimestamp(), createdBy: state.user.email });
 }
@@ -492,9 +510,11 @@ function sessionCard(session) {
   const pct = Math.min(100, Math.round((confirmed.length / Math.max(session.capacity, 1)) * 100));
   const mine = mySignup(session.id);
   const deadline = new Date(session.deadlineISO);
+  const notStarted = session.status === "open" && signupNotStarted(session);
   const statusBadge = isPast(session)
     ? `<span class="badge badge-closed">已結束</span>`
     : session.status === "draft" ? `<span class="badge badge-draft">尚未開放</span>`
+    : notStarted ? `<span class="badge badge-draft">尚未開始報名（${new Date(session.startISO).getMonth() + 1}月${new Date(session.startISO).getDate()}日 ${String(new Date(session.startISO).getHours()).padStart(2, "0")}:${String(new Date(session.startISO).getMinutes()).padStart(2, "0")} 開放）</span>`
     : !open ? `<span class="badge badge-closed">已截止</span>`
     : remaining === 0 ? `<span class="badge badge-full">額滿候補中</span>`
     : `<span class="badge badge-open">報名中</span>`;
@@ -510,7 +530,9 @@ function sessionCard(session) {
       地點：${esc(session.location)}<br>
       費用：${feeText(session)}${session.formatDesc ? `<br>賽制：${esc(session.formatDesc)}` : ""}
       ${session.note ? `<br>備註：${esc(session.note)}` : ""}
-      <br>報名截止：${deadline.getMonth() + 1}/${deadline.getDate()} ${String(deadline.getHours()).padStart(2, "0")}:${String(deadline.getMinutes()).padStart(2, "0")}
+      ${session.startISO
+        ? `<br>報名期間：${fmtSignupDT(session.startISO)} ～ ${fmtSignupDT(session.deadlineISO)}`
+        : `<br>報名截止：${deadline.getMonth() + 1}/${deadline.getDate()} ${String(deadline.getHours()).padStart(2, "0")}:${String(deadline.getMinutes()).padStart(2, "0")}`}
       <span class="weather-line" data-weather="${session.date}"></span>
     </div>
     <div class="progress ${remaining === 0 ? "full" : ""}"><div style="width:${pct}%"></div></div>
@@ -562,7 +584,7 @@ function enhanceTimeInputs() {
     inp.addEventListener("change", () => { txt.value = inp.value ? inp.value.replace("T", " ") : ""; });
     const apply = () => {
       const v = txt.value.trim();
-      if (!v) return;
+      if (!v) { if (!inp.required) inp.value = ""; return; }
       const p2 = (n) => String(n).padStart(2, "0");
       let m, out = null;
       if (inp.type === "time") {
@@ -780,6 +802,8 @@ function signupForm(session, existing = null, manual = false) {
 function sessionForm(existing = null) {
   const d = existing || { date: nextSaturday(), startTime: "12:10", endTime: "15:10", location: "羅東高中體育館", netType: "female", capacity: 18, feeMale: 150, feeFemale: 120, formatDesc: "18人3隊循環賽或15人制分組（現場抽籤分組）", note: "", status: "open", deadlineISO: new Date(nextSaturday() + "T09:00:00").toISOString() };
   const deadlineLocal = new Date(new Date(d.deadlineISO).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const startLocal = d.startISO
+    ? new Date(new Date(d.startISO).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "";
   openModal(existing ? "編輯場次" : "新增場次", `
   <form id="sessionForm">
     <div class="grid2">
@@ -808,6 +832,7 @@ function sessionForm(existing = null) {
       <div class="field"><label>費用（女）</label><input type="number" name="feeFemale" required min="0" value="${d.feeFemale}"></div>
     </div>
     <div class="field"><label><input type="checkbox" name="seasonDeduct" ${d.seasonDeduct === false ? "" : "checked"}> 季費出席自動扣缺額（取消勾選＝名額完全手動設定）</label></div>
+    <div class="field"><label>報名開始（選填，空白＝立即開放）</label><input type="datetime-local" name="signupStart" value="${startLocal}"></div>
     <div class="field"><label>報名截止</label><input type="datetime-local" name="deadline" required value="${deadlineLocal}"></div>
     <div class="field"><label>賽制說明</label><input type="text" name="formatDesc" maxlength="120" value="${esc(d.formatDesc)}"></div>
     <div class="field"><label>備註</label><textarea name="note" maxlength="300">${esc(d.note)}</textarea></div>
@@ -828,10 +853,12 @@ function sessionForm(existing = null) {
       location: fd.get("location").trim(), netType: fd.get("netType"),
       capacity: Number(fd.get("capacity")), feeMale: Number(fd.get("feeMale")), feeFemale: Number(fd.get("feeFemale")),
       formatDesc: fd.get("formatDesc").trim(), note: fd.get("note").trim(), status: fd.get("status"),
+      startISO: fd.get("signupStart") ? new Date(fd.get("signupStart")).toISOString() : null,
       deadlineISO: new Date(fd.get("deadline")).toISOString(),
       seasonDeduct: fd.get("seasonDeduct") === "on",
     };
     if (data.endTime <= data.startTime) { toast("結束時間要晚於開始時間"); return; }
+    if (data.startISO && data.startISO >= data.deadlineISO) { toast("報名開始要早於報名截止"); return; }
     const btn = e.target.querySelector("[type=submit]"); btn.disabled = true;
     try { await opSaveSession(data, existing?.id || null); toast("場次已儲存"); closeModal(); render(); }
     catch (err) { toast("儲存失敗：" + err.message); btn.disabled = false; }
@@ -2584,9 +2611,10 @@ $("#adminBtn").addEventListener("click", async () => {
 /* ---------- 預建場次（批次建立，管理員再逐場開放） ---------- */
 function sessionData(session, overrides = {}) {
   const { title, date, startTime, endTime, location, netType, capacity,
-    feeMale, feeFemale, formatDesc, note, status, deadlineISO } = session;
+    feeMale, feeFemale, formatDesc, note, status, startISO, deadlineISO, seasonDeduct } = session;
   return { title: title || "", date, startTime, endTime, location, netType, capacity,
-    feeMale, feeFemale, formatDesc, note, status, deadlineISO, ...overrides };
+    feeMale, feeFemale, formatDesc, note, status, startISO: startISO || null, deadlineISO,
+    seasonDeduct: seasonDeduct !== false, ...overrides };
 }
 async function opBatchCreate(list) {
   const exists = new Set(state.sessions.map((s) => `${s.date}|${s.netType}|${s.startTime}`));
@@ -2604,6 +2632,8 @@ async function opBatchCreate(list) {
     const payload = { ...s, deadlineTs: F.Timestamp.fromDate(new Date(s.deadlineISO)),
       nextSeq: 1, createdAt: F.serverTimestamp(), updatedAt: F.serverTimestamp(), createdBy: state.user.email };
     delete payload.deadlineISO;
+    if (s.startISO) payload.startTs = F.Timestamp.fromDate(new Date(s.startISO));
+    delete payload.startISO;
     batch.set(F.doc(F.collection(db, "sessions")), payload);
   });
   await batch.commit();
@@ -2642,6 +2672,8 @@ async function opBatchCreate(list) {
       <button type="button" class="btn" id="batchClearDates">清除選擇</button>
     </div>
     <div class="field"><label>地點</label><input type="text" name="location" required maxlength="60" value="羅東高中體育館"></div>
+    <div class="field"><label><input type="checkbox" name="useSignupStart" checked> 設定報名開始（每場自動設為場次當週週三下列時間）</label>
+      <div class="field"><label>報名開始時間（週三）</label><input type="time" name="signupStartTime" value="18:00"></div></div>
     <div class="grid2">
       <div class="field"><label>每場名額</label><input type="number" name="capacity" required min="1" max="100" value="18"></div>
       <div class="field"><label>賽制說明</label><input type="text" name="formatDesc" maxlength="120" value="18人3隊循環賽或15人制分組（現場抽籤分組）"></div>
@@ -2695,10 +2727,18 @@ async function opBatchCreate(list) {
     if (!templates.length) { toast("至少勾選一種網別"); return; }
     const list = [];
     [...selected].sort().forEach((dateStr) => {
+      // 報名開始預設：場次當週週三 18:00（配合週三公告/自動開放節奏），可取消勾選或改時間。
+      let startISO = null;
+      if (fd.get("useSignupStart")) {
+        const d = new Date(dateStr + "T00:00:00");
+        d.setDate(d.getDate() - ((d.getDay() - 3 + 7) % 7));
+        startISO = new Date(`${dateStrOf(d)}T${fd.get("signupStartTime") || "18:00"}:00`).toISOString();
+      }
       templates.forEach((t) => list.push({
         title: "", date: dateStr, ...t,
         location: fd.get("location").trim(), capacity: Number(fd.get("capacity")),
         formatDesc: fd.get("formatDesc").trim(), note: "", status: "draft",
+        startISO,
         deadlineISO: new Date(dateStr + "T09:00:00").toISOString(),
       }));
     });
@@ -2840,7 +2880,8 @@ function aiContext() {
     const { confirmed, waitlist } = roster(s);
     return `${fmtDate(s.date)} ${s.startTime}–${s.endTime} ${netLabel(s.netType)} 地點:${s.location} ` +
       `費用:女${s.feeFemale}/男${s.feeMale} 正式${confirmed.length}/${s.capacity} 候補${waitlist.length} ` +
-      `狀態:${s.status === "open" ? "開放報名" : s.status === "draft" ? "尚未開放" : "已關閉"} 截止:${s.deadline || "無"}`;
+      `狀態:${s.status === "open" ? (signupNotStarted(s) ? "尚未開始報名" : "開放報名") : s.status === "draft" ? "尚未開放" : "已關閉"}` +
+      `${s.startISO ? ` 報名開始:${fmtSignupDT(s.startISO)}` : ""} 報名截止:${fmtSignupDT(s.deadlineISO)}`;
   }).join("\n") + `\n報名連結:${location.origin}${location.pathname}\n規則:不用註冊也能報名;額滿自動候補,有人取消自動遞補;登入信箱可跨裝置管理自己的報名;公開名單只顯示姓名性別。`;
 }
 async function callAi(action, extra = {}) {
@@ -2905,7 +2946,8 @@ function aiAnnounce(session) {
         const { confirmed, waitlist } = roster(s);
         return `${fmtDate(s.date)} ${s.startTime}–${s.endTime} ${netLabel(s.netType)} 地點:${s.location} 費用:女${s.feeFemale}/男${s.feeMale} ` +
           `正式${confirmed.length}/${s.capacity} 缺額${Math.max(0, s.capacity - confirmed.length)} 候補${waitlist.length} ` +
-          `賽制:${s.formatDesc || "現場分組"} 狀態:${s.status === "open" ? "開放報名" : s.status === "draft" ? "尚未開放" : "已關閉"}`;
+          `賽制:${s.formatDesc || "現場分組"} 狀態:${s.status === "open" ? (signupNotStarted(s) ? "尚未開始報名" : "開放報名") : s.status === "draft" ? "尚未開放" : "已關閉"}` +
+          `${s.startISO ? ` 報名開始:${fmtSignupDT(s.startISO)}` : ""} 報名截止:${fmtSignupDT(s.deadlineISO)}`;
       }).join("\n");
       const text = await callAi("announce", { context:
         `共 ${chosen.length} 場:\n${detail}\n報名連結:${location.origin}${location.pathname}\n` +
@@ -2977,7 +3019,9 @@ function markPromoted(signupId) {
 async function copyVacancyText(session) {
   const { confirmed } = roster(session);
   const remaining = Math.max(0, session.capacity - confirmed.length);
-  const text = remaining
+  const text = signupNotStarted(session)
+    ? `🏐 ${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)} @${session.location} 將於 ${fmtSignupDT(session.startISO)} 開放報名，${fmtSignupDT(session.deadlineISO)} 截止：${location.origin}${location.pathname}`
+    : remaining
     ? `🏐 ${fmtDate(session.date)} ${session.startTime}–${session.endTime} ${netLabel(session.netType)} @${session.location} 還缺 ${remaining} 名，歡迎報名！${location.origin}${location.pathname}`
     : `🏐 ${fmtDate(session.date)} ${netLabel(session.netType)} 已額滿，可排候補：${location.origin}${location.pathname}`;
   await navigator.clipboard.writeText(text);

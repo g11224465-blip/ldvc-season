@@ -16,7 +16,7 @@ service cloud.firestore {
 
     function validSession(d) {
       return d.keys().hasOnly(['title','date','startTime','endTime','location','netType',
-              'capacity','feeMale','feeFemale','formatDesc','note','status','deadlineTs',
+              'capacity','feeMale','feeFemale','formatDesc','note','status','startTs','deadlineTs',
               'nextSeq','createdAt','updatedAt','createdBy','hiddenCount','seasonCount','seasonDeduct'])
         && str(d.title, 60) && str(d.date, 10) && str(d.startTime, 5) && str(d.endTime, 5)
         && str(d.location, 60) && d.netType in ['female','male']
@@ -26,6 +26,7 @@ service cloud.firestore {
         && str(d.formatDesc, 120) && str(d.note, 300)
         && d.status in ['open','closed','draft']
         && d.deadlineTs is timestamp
+        && (!('startTs' in d) || d.startTs is timestamp)
         && d.nextSeq is int && d.nextSeq >= 1
         && (!('hiddenCount' in d) || (d.hiddenCount is int && d.hiddenCount >= 0 && d.hiddenCount <= 100))
         && (!('seasonCount' in d) || (d.seasonCount is int && d.seasonCount >= 0 && d.seasonCount <= 100))
@@ -43,6 +44,7 @@ service cloud.firestore {
           && request.resource.data.nextSeq >= resource.data.nextSeq)
         || (signedIn()
           && resource.data.status == 'open'
+          && (!('startTs' in resource.data) || request.time >= resource.data.startTs)
           && request.time < resource.data.deadlineTs
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nextSeq'])
           && request.resource.data.nextSeq == resource.data.nextSeq + 1);
@@ -54,6 +56,7 @@ service cloud.firestore {
     function signupWindowOpen(d, checkSeq) {
       let s = sessionForSignup(d);
       return s.status == 'open'
+        && (!('startTs' in s) || request.time >= s.startTs)
         && request.time < s.deadlineTs
         && (!checkSeq || d.seq == s.nextSeq);
     }
@@ -69,7 +72,7 @@ service cloud.firestore {
         && request.resource.data.gender in ['female','male']
         && request.resource.data.seq is int && request.resource.data.seq >= 1
         && request.resource.data.createdAt == request.time
-        && signupWindowOpen(request.resource.data, true);
+        && (isAdmin() || signupWindowOpen(request.resource.data, true));
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name','gender','updatedAt'])
@@ -210,7 +213,7 @@ service cloud.firestore {
         && request.resource.data.attended == false
         && request.resource.data.noShow == false
         && request.resource.data.createdAt == request.time
-        && signupWindowOpen(request.resource.data, false);
+        && (isAdmin() || signupWindowOpen(request.resource.data, false));
       allow update: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?')
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['contact','note','level','payLast5','updatedAt'])
