@@ -37,7 +37,7 @@ const state = {
 function toast(msg) {
   const t = $("#toast");
   t.textContent = msg; t.hidden = false;
-  clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), 3200);
+  clearTimeout(t._h); t._h = setTimeout(() => (t.hidden = true), Math.min(9000, Math.max(3200, msg.length * 130)));
 }
 function fmtDate(dateStr) {
   const d = new Date(dateStr + "T00:00:00");
@@ -105,6 +105,35 @@ function mySignup(sessionId) {
 }
 function privateOf(id) { return state.privateSignups.find((s) => s.id === id) || null; }
 function isAdmin() { return DEMO ? state.demoAdmin : !!(state.user && state.user.isAdmin); }
+
+/* ---------- Email 驗證 ----------
+   信箱密碼註冊須驗證才能報名（防假信箱灌名單）；匿名與 Google（emailVerified=true）不受影響，管理員不受限。
+   編輯/取消自己的既有報名不擋，避免舊帳號被鎖死。 */
+const VERIFY_MSG = "驗證信已寄到你的信箱，請點連結完成驗證（只有第一次註冊需要，之後登入就能直接報名）";
+function needsEmailVerification() {
+  return !DEMO && !!state.user && !state.user.isAnonymous
+    && !!state.user.email && !state.user.emailVerified && !isAdmin();
+}
+async function resendVerificationEmail() {
+  if (DEMO || !fb || !fb.auth.currentUser) return;
+  try {
+    await fb.A.sendEmailVerification(fb.auth.currentUser);
+    toast("📧 " + VERIFY_MSG + "；驗證後請重新整理頁面");
+  } catch (e) { toast("驗證信寄送失敗：" + authErrorText(e)); }
+}
+function verifyBlockHtml() {
+  if (!needsEmailVerification()) return "";
+  return `<p class="muted">📧 你的信箱（${esc(state.user.email)}）尚未驗證，完成驗證後才能送出報名（只有第一次註冊需要，之後登入就能直接報名）。請點驗證信裡的連結，驗證後請重新整理頁面再報名。
+    <button type="button" class="btn btn-small" data-resend-verify>📧 重寄驗證信</button></p>`;
+}
+function bindVerifyBlock() {
+  document.querySelectorAll("[data-resend-verify]").forEach((b) =>
+    b.addEventListener("click", () => resendVerificationEmail()));
+}
+function assertEmailVerifiedForSignup() {
+  if (needsEmailVerification())
+    throw new Error("請先完成信箱驗證才能報名（只有第一次註冊需要，之後登入就能直接報名）；驗證後請重新整理頁面再報名");
+}
 
 function announcement(session) {
   const { confirmed, waitlist } = roster(session);
@@ -337,6 +366,7 @@ function subscribeSignups() {
 /* ---------- 寫入操作（示範／正式共用介面） ---------- */
 async function opSignup(session, { name, gender, level, contact, note }, manualUid = null) {
   if (!canSeeDropinTab()) throw new Error("臨打報名目前未開放");
+  assertEmailVerifiedForSignup();
   const uid = manualUid || state.user.uid;
   const id = `${session.id}_${uid}`;
   if (DEMO) {
@@ -462,7 +492,8 @@ function render() {
   $("#modeLine").textContent = DEMO
     ? "示範模式（資料只存本機）"
     : isAdmin() ? `管理模式：${state.user.email}`
-    : state.user && state.user.email ? `已登入：${state.user.email}` : "球友報名頁";
+    : state.user && state.user.email ? `已登入：${state.user.email}${needsEmailVerification() ? "（📧 信箱未驗證）" : ""}` : "球友報名頁";
+  const verifyBtn = $("#verifyBtn"); if (verifyBtn) verifyBtn.hidden = !needsEmailVerification();
   $("#adminBtn").textContent = DEMO
     ? (state.demoAdmin ? "離開示範管理" : "示範管理模式")
     : isAdmin() ? "登出管理"
@@ -729,6 +760,7 @@ function signupForm(session, existing = null, manual = false) {
   openModal(existing ? "編輯報名" : manual ? "手動加人" : "我要報名", `
   <p class="muted">${fmtDate(session.date)} ${session.startTime}–${session.endTime}・${esc(session.location)}・${netLabel(session.netType)}・費用 ${feeText(session)}
   ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
+  ${!existing && !manual ? verifyBlockHtml() : ""}
   <form id="signupForm">
     <div class="field"><label>姓名（公開名單顯示）</label>
       <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
@@ -767,6 +799,7 @@ function signupForm(session, existing = null, manual = false) {
       <select name="compLevel${n}">${["初學","中階","進階"].map((l) => `<option ${l === "中階" ? "selected" : ""}>${l}</option>`).join("")}</select>`;
     $("#companions").appendChild(div);
   });
+  bindVerifyBlock();
   $("#signupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -1221,6 +1254,7 @@ function authErrorText(e) {
     "auth/operation-not-allowed": "此登入方式尚未在 Firebase 主控台啟用",
     "auth/popup-closed-by-user": "登入視窗已關閉",
     "auth/account-exists-with-different-credential": "這個信箱已用其他方式註冊，請改用原本的登入方式",
+    "auth/too-many-requests": "操作太頻繁，請稍後再試",
   };
   return map[e.code] || e.message;
 }
@@ -1255,13 +1289,27 @@ function loginModal() {
   $("#emailLoginForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const { email, password } = creds();
-    try { await A.signInWithEmailAndPassword(fb.auth, email, password); toast("登入成功"); closeModal(); }
+    try {
+      const cred = await A.signInWithEmailAndPassword(fb.auth, email, password);
+      toast(cred.user.emailVerified ? "登入成功"
+        : "登入成功，但信箱尚未驗證：請點驗證信裡的連結（只有第一次註冊需要，之後登入就能直接報名），驗證後請重新整理頁面");
+      closeModal();
+    }
     catch (err) { toast("登入失敗：" + authErrorText(err)); }
   });
   $("#registerBtn").addEventListener("click", async () => {
     const { email, password } = creds();
     if (!email || !password) { toast("請先填信箱和密碼"); return; }
-    try { await A.createUserWithEmailAndPassword(fb.auth, email, password); toast("註冊並登入成功"); closeModal(); }
+    try {
+      const cred = await A.createUserWithEmailAndPassword(fb.auth, email, password);
+      try {
+        await A.sendEmailVerification(cred.user);
+        toast("註冊成功！📧 " + VERIFY_MSG + "；驗證後請重新整理頁面");
+      } catch (ve) {
+        toast("註冊成功，但驗證信寄送失敗（" + authErrorText(ve) + "），請點頁首「📧 信箱未驗證・重寄驗證信」再寄一次");
+      }
+      closeModal();
+    }
     catch (err) { toast("註冊失敗：" + authErrorText(err)); }
   });
   $("#resetPwBtn").addEventListener("click", async () => {
@@ -1445,6 +1493,7 @@ async function opToggleDropinTab() {
 }
 async function opSeasonSignup(term, { name, gender, level, contact, note }, manualUid = null) {
   if (!canSeeSeasonTab()) throw new Error("季費會員報名目前未開放");
+  assertEmailVerifiedForSignup();
   const uid = manualUid || state.user.uid;
   const id = `${term.id}_${uid}`;
   if (DEMO) {
@@ -1661,6 +1710,7 @@ function seasonSignupForm(term, existing = null, manual = false) {
   openModal(existing ? "編輯季費報名" : manual ? "手動加人（季費）" : "季費會員報名", `
   <p class="muted">${esc(term.title)}・${termNetText(term)}・${esc(term.scheduleDesc || "")}・${esc(term.location)}・季費 ${termFeeText(term)}
   ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
+  ${!existing && !manual ? verifyBlockHtml() : ""}
   <form id="seasonSignupForm">
     <div class="field"><label>姓名（公開名單顯示）</label>
       <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
@@ -1683,6 +1733,7 @@ function seasonSignupForm(term, existing = null, manual = false) {
     </div>
   </form>`);
   $("#modalBody [data-close]").addEventListener("click", closeModal);
+  bindVerifyBlock();
   $("#seasonSignupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);
@@ -2599,6 +2650,7 @@ $("#tournamentTab")?.addEventListener("click", () => setView("tournament"));
 window.addEventListener("hashchange", () => setView(
   location.hash === "#season" ? "season" : location.hash === "#tournament" ? "tournament" : "dropin"));
 
+$("#verifyBtn")?.addEventListener("click", () => resendVerificationEmail());
 $("#adminBtn").addEventListener("click", async () => {
   if (DEMO) { state.demoAdmin = !state.demoAdmin; render(); toast(state.demoAdmin ? "已進入示範管理模式" : "已離開示範管理模式"); return; }
   if (!fb) return;
@@ -3231,6 +3283,7 @@ async function opToggleTournamentTab() {
 }
 async function opTourneySignup(t, { name, gender, level, contact, note, memberType }, manualUid = null) {
   if (!canSeeTournamentTab()) throw new Error("會內賽報名目前未開放");
+  assertEmailVerifiedForSignup();
   const uid = manualUid || state.user.uid;
   const id = `${t.id}_${uid}`;
   if (DEMO) {
@@ -3649,6 +3702,7 @@ function tourneySignupForm(t, existing = null, manual = false) {
   openModal(existing ? "編輯會內賽報名" : manual ? "手動加人（會內賽）" : "會內賽報名", `
   <p class="muted">${esc(t.title)}・${esc(t.location)}・費用 ${tourneyFeeText(t)}
   ${full ? `<br><strong>目前額滿，送出後會排入候補。</strong>` : ""}</p>
+  ${!existing && !manual ? verifyBlockHtml() : ""}
   <form id="tourneySignupForm">
     <div class="field"><label>姓名（公開名單顯示）</label>
       <input type="text" name="name" required maxlength="30" value="${esc(existing?.name || "")}" placeholder="例：小明"></div>
@@ -3678,6 +3732,7 @@ function tourneySignupForm(t, existing = null, manual = false) {
     </div>
   </form>`);
   $("#modalBody [data-close]").addEventListener("click", closeModal);
+  bindVerifyBlock();
   $("#tourneySignupForm").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fd = new FormData(e.target);

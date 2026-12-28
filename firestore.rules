@@ -11,6 +11,16 @@ service cloud.firestore {
         && request.auth.token.email in ['g11224465@gmail.com'];
     }
     function signedIn() { return request.auth != null; }
+    // 報名建立資格：管理員、已驗證信箱（Google 登入 email_verified=true）、或匿名報名。
+    // 未驗證的信箱密碼帳號不能新建報名（防假信箱灌名單）；編輯/取消既有報名不擋。
+    function canSignup() {
+      return isAdmin()
+        || (signedIn()
+          && (('email_verified' in request.auth.token
+                && request.auth.token.email_verified == true)
+            || ('firebase' in request.auth.token
+                && request.auth.token.firebase.sign_in_provider == 'anonymous')));
+    }
     function normEmail(e) { return e.lower(); }
     function str(v, max) { return v is string && v.size() <= max; }
 
@@ -42,7 +52,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
       allow update: if (isAdmin() && validSession(request.resource.data)
           && request.resource.data.nextSeq >= resource.data.nextSeq)
-        || (signedIn()
+        || (canSignup()
           && resource.data.status == 'open'
           && (!('startTs' in resource.data) || request.time >= resource.data.startTs)
           && request.time < resource.data.deadlineTs
@@ -64,7 +74,7 @@ service cloud.firestore {
     // 公開名單：所有人可讀（只有姓名/性別/順序）。
     match /signups_public/{signupId} {
       allow read: if true;
-      allow create: if signedIn()
+      allow create: if canSignup()
         && request.resource.data.keys().hasOnly(['sessionId','uid','name','gender','seq','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'))
@@ -123,7 +133,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
       allow update: if (isAdmin() && validTerm(request.resource.data)
           && request.resource.data.nextSeq >= resource.data.nextSeq)
-        || (signedIn()
+        || (canSignup()
           && resource.data.status == 'open'
           && request.time >= resource.data.startTs
           && request.time < resource.data.deadlineTs
@@ -145,7 +155,7 @@ service cloud.firestore {
     // 季費報名公開名單：所有人可讀（只有姓名/性別/程度/順序）。
     match /season_signups_public/{signupId} {
       allow read: if true;
-      allow create: if signedIn()
+      allow create: if canSignup()
         && request.resource.data.keys().hasOnly(['termId','uid','name','gender','seq','createdAt','updatedAt'])
         && signupId == request.resource.data.termId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
@@ -167,7 +177,7 @@ service cloud.firestore {
     match /season_signups_private/{signupId} {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create: if signedIn()
+      allow create: if canSignup()
         && request.resource.data.keys().hasOnly(['termId','uid','contact','note','level','email','paid','payLast5','createdAt','updatedAt'])
         && signupId == request.resource.data.termId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
@@ -197,7 +207,7 @@ service cloud.firestore {
     match /signups_private/{signupId} {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'));
-      allow create: if signedIn()
+      allow create: if canSignup()
         && request.resource.data.keys().hasOnly(['sessionId','uid','contact','note','level','email','paid','attended','noShow','payLast5','createdAt','updatedAt'])
         && signupId == request.resource.data.sessionId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid.matches(request.auth.uid + '(-g[1-5])?'))
@@ -246,7 +256,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
       allow update: if (isAdmin() && validTournament(request.resource.data)
           && request.resource.data.nextSeq >= resource.data.nextSeq)
-        || (signedIn()
+        || (canSignup()
           && resource.data.status == 'open'
           && request.time >= resource.data.startTs
           && request.time < resource.data.deadlineTs
@@ -268,7 +278,7 @@ service cloud.firestore {
     // 會內賽公開名單：所有人可讀（只有姓名/性別/順序）。
     match /tournament_signups_public/{signupId} {
       allow read: if true;
-      allow create: if signedIn()
+      allow create: if canSignup()
         && request.resource.data.keys().hasOnly(['tournamentId','uid','name','gender','seq','createdAt','updatedAt'])
         && signupId == request.resource.data.tournamentId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
@@ -290,7 +300,7 @@ service cloud.firestore {
     match /tournament_signups_private/{signupId} {
       allow read: if isAdmin()
         || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create: if signedIn()
+      allow create: if canSignup()
         && request.resource.data.keys().hasOnly(['tournamentId','uid','contact','note','level','email','paid','payLast5','memberType','createdAt','updatedAt'])
         && signupId == request.resource.data.tournamentId + '_' + request.resource.data.uid
         && (isAdmin() || request.resource.data.uid == request.auth.uid)
