@@ -354,7 +354,19 @@ function subscribeSignups() {
     : F.query(F.collection(db, "signups_private"), F.where("uid", "in", [state.user.uid, ...[1,2,3,4,5].map((n) => state.user.uid + "-g" + n)]));
   if (state.user.isAdmin) {
     F.onSnapshot(F.query(F.collection(db, "hidden_signups"), F.where("sessionId", "in", ids)),
-      (snap) => { state.hiddenSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() })); render(); },
+      (snap) => {
+        state.hiddenSignups = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        // 自動校正 hiddenCount：與實際私下名單不一致時寫回，避免按鈕數字與缺額扣減過期
+        for (const session of state.sessions) {
+          if (!ids.includes(session.id)) continue;
+          const actual = state.hiddenSignups.filter((h) => h.sessionId === session.id).length;
+          if ((session.hiddenCount || 0) !== actual) {
+            session.hiddenCount = actual;
+            F.updateDoc(F.doc(db, "sessions", session.id), { hiddenCount: actual, updatedAt: F.serverTimestamp() }).catch(() => {});
+          }
+        }
+        render();
+      },
       () => {});
   }
   unsubPrivate = F.onSnapshot(q, (snap) => {
