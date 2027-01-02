@@ -415,10 +415,16 @@ async function opSignup(session, { name, gender, level, contact, note }, manualU
 
 async function opCancel(signup) {
   const session = state.sessions.find((s) => s.id === signup.sessionId);
+  const byAdmin = isAdmin(); // 管理員手動移除不寄通知，避免自己通知自己
   let promoted = null;
+  let statusText = "";
   if (session) {
     const { confirmed, waitlist } = roster(session);
-    if (confirmed.some((s) => s.id === signup.id) && waitlist.length) promoted = waitlist[0];
+    const ci = confirmed.findIndex((s) => s.id === signup.id);
+    const wi = waitlist.findIndex((s) => s.id === signup.id);
+    if (ci >= 0) statusText = `正式名單（第 ${ci + 1} 位）`;
+    else if (wi >= 0) statusText = `候補（第 ${wi + 1} 位）`;
+    if (ci >= 0 && waitlist.length) promoted = waitlist[0];
   }
   if (DEMO) {
     state.publicSignups = state.publicSignups.filter((s) => s.id !== signup.id);
@@ -430,6 +436,8 @@ async function opCancel(signup) {
   batch.delete(F.doc(db, "signups_public", signup.id));
   batch.delete(F.doc(db, "signups_private", signup.id));
   await batch.commit();
+  // 取消成功才通知管理員（文件已刪除，Apps Script 端另做防偽查證，見 Code.gs）
+  if (!byAdmin) notifyCancelAdmin(signup, statusText, promoted);
   if (promoted) markPromoted(promoted.id);
   if (promoted && window.NOTIFY_ENDPOINT) {
     fetch(window.NOTIFY_ENDPOINT, { method: "POST", mode: "no-cors",
@@ -440,6 +448,9 @@ async function opCancel(signup) {
 }
 
 async function opUpdateSignup(signup, { name, gender, level, contact, note }) {
+  const byAdmin = isAdmin(); // 管理員編輯不寄通知，避免自己通知自己
+  // 變更摘要要在寫入前算（DEMO 會直接改 signup 物件）；無實質變更不寄
+  const changes = signupChanges(signup, privateOf(signup.id), { name, gender, level, contact, note });
   if (DEMO) {
     Object.assign(signup, { name, gender });
     const p = privateOf(signup.id); if (p) Object.assign(p, { contact, note, level });
@@ -450,6 +461,7 @@ async function opUpdateSignup(signup, { name, gender, level, contact, note }) {
   batch.update(F.doc(db, "signups_public", signup.id), { name, gender, updatedAt: F.serverTimestamp() });
   batch.update(F.doc(db, "signups_private", signup.id), { contact, note, level: level || "中階", updatedAt: F.serverTimestamp() });
   await batch.commit();
+  if (!byAdmin && changes.length) notifyEditAdmin(signup, { name, gender }, changes);
 }
 
 async function opTogglePrivate(signupId, field, value) {
@@ -763,6 +775,42 @@ function notifyTourneySignup(t, data, seq) {
   postNotify({ type: "tourney-confirm", signupId: `${t.id}_${state.user.uid}`,
     tournamentId: t.id, contact: data.contact,
     statusText: seq <= t.capacity ? `正式名單（第 ${seq} 位）` : `候補（第 ${seq - t.capacity} 位）` });
+}
+
+/* 臨打取消／編輯通知管理員（本次只做臨打；季費 opSeasonCancel/opSeasonUpdate、
+   會內賽 opTourneyCancel/opTourneyUpdate 是獨立函式，不會連帶寄信）。
+   postNotify 已擋 DEMO 與未設定 endpoint；管理員自己操作在 opCancel/opUpdateSignup 就不呼叫。
+   聯絡方式／備註只回報「已變更」，不把內容放進通知 payload。 */
+function signupChanges(signup, priv, data) {
+  const changes = [];
+  const genderText = (g) => (g === "female" ? "女" : "男");
+  if (signup.name !== data.name)
+    changes.push({ field: "name", from: signup.name, to: data.name,
+      text: `姓名：${signup.name} → ${data.name}` });
+  if (signup.gender !== data.gender)
+    changes.push({ field: "gender", from: signup.gender, to: data.gender,
+      text: `性別：${genderText(signup.gender)} → ${genderText(data.gender)}` });
+  const oldLevel = priv?.level || signup.level || "中階";
+  const newLevel = data.level || "中階";
+  if (oldLevel !== newLevel)
+    changes.push({ field: "level", from: oldLevel, to: newLevel,
+      text: `程度：${oldLevel} → ${newLevel}` });
+  if (priv && (priv.contact || "") !== (data.contact || ""))
+    changes.push({ field: "contact", text: "聯絡方式已變更" });
+  if (priv && (priv.note || "") !== (data.note || ""))
+    changes.push({ field: "note", text: "備註已變更" });
+  return changes;
+}
+function notifyCancelAdmin(signup, statusText, promoted) {
+  postNotify({ type: "cancel-notify", sessionId: signup.sessionId,
+    signupId: signup.id, uid: signup.uid, name: signup.name, gender: signup.gender,
+    statusText: statusText || "",
+    promotedSignupId: promoted?.id || "", promotedName: promoted?.name || "" });
+}
+function notifyEditAdmin(signup, data, changes) {
+  postNotify({ type: "edit-notify", sessionId: signup.sessionId,
+    signupId: signup.id, uid: signup.uid, name: data.name, gender: data.gender,
+    changes, changeSummary: changes.map((c) => c.text).join("；") });
 }
 
 function signupForm(session, existing = null, manual = false) {

@@ -1,7 +1,8 @@
-// 排球臨打報名：新報名 email 提醒（Google Apps Script）
-// 部署方式見 SETUP.md「新報名 email 提醒」一節。
+// 排球臨打報名：新報名／取消／編輯 email 提醒（Google Apps Script）
+// 部署方式見 SETUP.md「新報名 email 提醒」一節。改完本檔需重新部署新版本才生效。
 // 安全設計：寄信前先向 Firestore 查證該筆報名真的存在，且同一筆只寄一次，
 // 避免有人拿這個網址亂寄信。收件人固定為管理員信箱，無法改寄他人。
+// 取消通知的查證方式不同（文件已刪除），見檔尾「臨打取消／編輯通知管理員」一節。
 
 var ADMIN_EMAIL = 'g11224465@gmail.com';
 var PROJECT_ID = 'ldvc-season';
@@ -53,6 +54,8 @@ function doPost(e) {
     if (data.type === 'season-promoted') return handleSeasonPromoted_(data);
     if (data.type === 'tourney-promoted') return handleTourneyPromoted_(data);
     if (data.type === 'open-notify') return handleOpenNotify_(data);
+    if (data.type === 'cancel-notify') return handleCancelNotify_(data);
+    if (data.type === 'edit-notify') return handleEditNotify_(data);
     var signupId = String(data.signupId || '');
     if (!/^[A-Za-z0-9_-]{3,200}$/.test(signupId)) return reply_('bad id');
 
@@ -466,4 +469,269 @@ function handleSeasonPromoted_(data) {
 function handleTourneyPromoted_(data) {
   return handlePromotedGeneric_(data, 'tournament_signups_public', 'tournament_signups_private',
     'tournaments', 'tournamentId', '會內賽', 'tourney-promoted:');
+}
+
+// ---------- 臨打取消／編輯通知管理員 ----------
+// 只做臨打（季費／會內賽的取消、編輯不寄）。管理員自己移除／編輯時前端不呼叫，
+// DEMO 模式前端也不呼叫；收件人固定 ADMIN_EMAIL，前端無法指定收件人。
+//
+// 防偽與防濫用：
+// - 編輯：報名文件還在，查證文件存在、sessionId/uid 相符，且公開或私人文件的
+//   updatedAt 在 15 分鐘內（剛真的編輯過才寄）；變更摘要由本端依查證後的文件
+//   重組（姓名/性別/程度的「新值」必須與文件一致，聯絡方式/備註只寫已變更、
+//   不抄內容），前端傳的 changeSummary 不直接採用。去重鍵 = signupId+updatedAt，
+//   同一次編輯重播只寄一封，下一次真編輯（updatedAt 更新）可再寄。
+// - 取消：文件已刪除無法直接查證存在，改用多重間接查證：
+//   (1) 場次存在且日期不早於昨天；(2) signupId 必須等於 sessionId_uid；
+//   (3) 該報名文件目前不存在（還在名單上的人無法被偽造取消）；
+//   (4) 「已查證」= 先前新報名通知/確認信留下的 notified:/confirm: 紀錄存在，
+//       證明這筆報名曾被本端查證過。沒有紀錄者（舊報名、當時通知失敗、
+//       管理員手動加人後由本人取消等）仍寄，但主旨/內文標「未查證」，
+//       且另有更嚴的每日上限（全站 5 封、每場 3 封）。
+//   去重：同一 signupId 30 分鐘內只寄一封、每日最多 2 封（取消後重新報名
+//   再取消，30 分鐘內或同日第 3 次起的通知會被擋，屬已知取捨）。
+// - 每日上限與既有通知共用 count（50 封/日）；取消+編輯另有子上限 20 封/日，
+//   避免有人反覆編輯/取消自己的報名把額度吃光、擠掉新報名通知。
+// - 限制：取消者的姓名/性別/取消前狀態只能採前端回報（文件已刪，無法核對）；
+//   知道某筆已取消報名的 signupId 者，30 分鐘後仍可能重播偽造取消信
+//   （受每日每筆 2 封與子上限約束）。缺額/候補以寄信當下 Firestore 名單計算，
+//   hiddenCount/seasonCount 若過期，缺額數字會跟著偏差。
+function cleanText_(v, max) {
+  return String(v == null ? '' : v)
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
+}
+function validId_(v) { return /^[A-Za-z0-9_-]{3,200}$/.test(String(v || '')); }
+function sessionDateText_(sess) {
+  var date = field_(sess, 'date');
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+  if (!m) return date;
+  var week = ['日', '一', '二', '三', '四', '五', '六']
+    [new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])).getUTCDay()];
+  return Number(m[2]) + '/' + Number(m[3]) + '（' + week + '）';
+}
+function sessionNetText_(sess) {
+  return field_(sess, 'netType') === 'female' ? '女網'
+    : field_(sess, 'netType') === 'male' ? '男網' : '網別未設定';
+}
+function sessionLabel_(sess) {
+  return sessionDateText_(sess) + ' ' + field_(sess, 'startTime') + ' ' + sessionNetText_(sess);
+}
+function sessionDetail_(sess) {
+  return sessionDateText_(sess) + ' ' + field_(sess, 'startTime') + '–' +
+    field_(sess, 'endTime') + ' ' + sessionNetText_(sess) +
+    ' @' + cleanText_(field_(sess, 'location'), 60);
+}
+function timestampMs_(doc, k) {
+  var f = doc && doc.fields && doc.fields[k];
+  var t = f && f.timestampValue ? Date.parse(f.timestampValue) : NaN;
+  return isNaN(t) ? null : t;
+}
+// 查某場目前公開名單（依 seq 排序）；查不到回 null，信照寄、缺額欄位註明無法計算
+function fsSignupsOfSession_(sessionId) {
+  try {
+    var url = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID +
+      '/databases/(default)/documents:runQuery';
+    var res = UrlFetchApp.fetch(url, { method: 'post', muteHttpExceptions: true,
+      headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken(),
+        'Content-Type': 'application/json' },
+      payload: JSON.stringify({ structuredQuery: {
+        from: [{ collectionId: 'signups_public' }],
+        where: { fieldFilter: { field: { fieldPath: 'sessionId' },
+          op: 'EQUAL', value: { stringValue: sessionId } } },
+        // 不加 orderBy 避免需要複合索引，排序在本端做（見下方 sort）
+        limit: 200 } }) });
+    if (res.getResponseCode() !== 200) return null;
+    var docs = [];
+    JSON.parse(res.getContentText()).forEach(function (r) {
+      if (r.document && r.document.fields) docs.push(r.document);
+    });
+    docs.sort(function (a, b) { return (num_(a, 'seq') || 0) - (num_(b, 'seq') || 0); });
+    return docs;
+  } catch (e) { return null; }
+}
+// 有效名額比照前端 effectiveCapacity：capacity - 私下人數 - 季費出席（未停用扣減時）
+function rosterState_(sess, sessionId) {
+  var docs = fsSignupsOfSession_(sessionId);
+  if (!docs) return null;
+  var deduct = sess.fields && sess.fields.seasonDeduct;
+  var season = (deduct && deduct.booleanValue === false)
+    ? 0 : (num_(sess, 'seasonCount') || 0);
+  var hidden = num_(sess, 'hiddenCount') || 0;
+  var capacity = num_(sess, 'capacity') || 0;
+  var effective = Math.max(0, capacity - hidden - season);
+  var confirmed = docs.slice(0, effective);
+  return { docs: docs, capacity: capacity, hidden: hidden, season: season,
+    effective: effective, confirmed: confirmed, waitlist: docs.slice(effective),
+    vacancy: Math.max(0, effective - confirmed.length) };
+}
+function rosterLine_(roster) {
+  if (!roster) return '目前名單：無法計算（名單查詢失敗，請至網站查看）';
+  var deductText = (roster.hidden || roster.season)
+    ? '（名額 ' + roster.capacity + '，扣私下 ' + roster.hidden +
+      '、季費出席 ' + roster.season + '）' : '';
+  return '目前名單：正式 ' + roster.confirmed.length + '／' + roster.effective +
+    deductText + '，缺額 ' + roster.vacancy + ' 名，候補 ' + roster.waitlist.length + ' 人';
+}
+// 共用每日 50 封 + 取消/編輯子上限 20 封；未查證取消再加全站 5 封、每場 3 封
+function cancelEditQuota_(props, unverified, sessionId) {
+  var shared = mailQuotaOk_(props);
+  if (!shared) return null;
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  var q = { shared: shared, subKey: 'cancel-edit-count:' + today,
+    sub: Number(props.getProperty('cancel-edit-count:' + today) || 0),
+    unverifiedKey: null, unverified: 0, sessionKey: null, sessionCount: 0 };
+  if (q.sub >= 20) return null;
+  if (unverified) {
+    q.unverifiedKey = 'cancel-unverified-count:' + today;
+    q.unverified = Number(props.getProperty(q.unverifiedKey) || 0);
+    if (q.unverified >= 5) return null;
+    q.sessionKey = 'cancel-unverified:' + sessionId + ':' + today;
+    q.sessionCount = Number(props.getProperty(q.sessionKey) || 0);
+    if (q.sessionCount >= 3) return null;
+  }
+  return q;
+}
+function commitCancelEditQuota_(props, q) {
+  props.setProperty(q.shared.key, String(q.shared.count + 1));
+  props.setProperty(q.subKey, String(q.sub + 1));
+  if (q.unverifiedKey) props.setProperty(q.unverifiedKey, String(q.unverified + 1));
+  if (q.sessionKey) props.setProperty(q.sessionKey, String(q.sessionCount + 1));
+}
+// 序列化取消/編輯通知，避免並行請求同時通過去重與額度檢查
+function withNotifyLock_(fn, data) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return reply_('busy');
+  try { return fn(data); } finally { lock.releaseLock(); }
+}
+function handleCancelNotify_(data) { return withNotifyLock_(handleCancelNotifyInner_, data); }
+function handleEditNotify_(data) { return withNotifyLock_(handleEditNotifyInner_, data); }
+
+function handleCancelNotifyInner_(data) {
+  var sessionId = String(data.sessionId || ''), uid = String(data.uid || '');
+  var signupId = String(data.signupId || '');
+  if (!validId_(sessionId) || !validId_(uid) || signupId !== sessionId + '_' + uid)
+    return reply_('bad id');
+  var name = cleanText_(data.name, 30);
+  if (!name) return reply_('bad name');
+  var gender = data.gender === 'female' ? '女' : '男';
+  var sess = fsFetch_('sessions/' + encodeURIComponent(sessionId));
+  if (!sess.fields) return reply_('session not found');
+  var today = Utilities.formatDate(new Date(), 'Asia/Taipei', 'yyyy-MM-dd');
+  var yesterday = Utilities.formatDate(
+    new Date(Date.now() - 24 * 3600 * 1000), 'Asia/Taipei', 'yyyy-MM-dd');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(field_(sess, 'date')) ||
+      field_(sess, 'date') < yesterday) return reply_('session past');
+  // 還在名單上就不是取消（真取消是先刪文件、成功後才呼叫本端）
+  var pub = fsFetch_('signups_public/' + encodeURIComponent(signupId));
+  if (pub.fields) return reply_('still exists');
+  var props = PropertiesService.getScriptProperties();
+  var verified = !!(props.getProperty('notified:' + signupId) ||
+                    props.getProperty('confirm:' + signupId));
+  var last = Number(props.getProperty('cancel-notify:' + signupId) || 0);
+  if (last && Date.now() - last < 30 * 60 * 1000) return reply_('duplicate');
+  var dayKey = 'cancel-notify-day:' + signupId + ':' + today;
+  var dayCount = Number(props.getProperty(dayKey) || 0);
+  if (dayCount >= 2) return reply_('cancel limit');
+  var quota = cancelEditQuota_(props, !verified, sessionId);
+  if (!quota) return reply_('daily limit');
+
+  var roster = rosterState_(sess, sessionId);
+  var promotedLine = '';
+  var promotedId = String(data.promotedSignupId || '');
+  if (roster && validId_(promotedId)) {
+    roster.confirmed.forEach(function (d) {
+      if (d.name.split('/').pop() === promotedId)
+        promotedLine = '候補遞補：' + cleanText_(field_(d, 'name'), 30) + ' 已遞補為正式名單';
+    });
+  }
+  var statusText = cleanText_(data.statusText, 40);
+  var subject = '取消報名：' + name + '（' + sessionLabel_(sess) + '）' +
+    (verified ? '' : '【未查證】');
+  var lines = ['有臨打報名被取消。'];
+  if (!verified) lines.push('⚠️ 未查證：查無這筆報名的先前通知紀錄，姓名與取消前狀態為前端回報，請至網站名單核對。');
+  lines.push('', '場次：' + sessionDetail_(sess),
+    '取消者：' + name + '（' + gender + '）');
+  if (statusText) lines.push('取消前狀態：' + statusText);
+  lines.push(rosterLine_(roster));
+  if (promotedLine) lines.push(promotedLine);
+  else if (roster && roster.vacancy > 0) lines.push('目前有缺額，可開放補報或公告招募。');
+  lines.push('', '查看名單：' + SITE_URL);
+  MailApp.sendEmail(ADMIN_EMAIL, subject, lines.join('\n'));
+  props.setProperty('cancel-notify:' + signupId, String(Date.now()));
+  props.setProperty(dayKey, String(dayCount + 1));
+  commitCancelEditQuota_(props, quota);
+  return reply_('sent');
+}
+
+function handleEditNotifyInner_(data) {
+  var sessionId = String(data.sessionId || ''), uid = String(data.uid || '');
+  var signupId = String(data.signupId || '');
+  if (!validId_(sessionId) || !validId_(uid) || signupId !== sessionId + '_' + uid)
+    return reply_('bad id');
+  var pub = fsFetch_('signups_public/' + encodeURIComponent(signupId));
+  if (!pub.fields || field_(pub, 'sessionId') !== sessionId ||
+      field_(pub, 'uid') !== uid) return reply_('not found');
+  var sess = fsFetch_('sessions/' + encodeURIComponent(sessionId));
+  if (!sess.fields) return reply_('session not found');
+  var priv = fsFetch_('signups_private/' + encodeURIComponent(signupId));
+  // 剛真的編輯過才寄：公開/私人文件 updatedAt 取較新者，須在 15 分鐘內
+  var updated = Math.max(timestampMs_(pub, 'updatedAt') || 0,
+                         timestampMs_(priv, 'updatedAt') || 0);
+  var age = Date.now() - updated;
+  if (!updated || age < -2 * 60 * 1000 || age > 15 * 60 * 1000)
+    return reply_('stale');
+  var props = PropertiesService.getScriptProperties();
+  var dedupeKey = 'edit-notify:' + signupId + ':' + updated;
+  if (props.getProperty(dedupeKey)) return reply_('duplicate');
+
+  // 變更摘要本端重組：新值須與文件一致才列入，舊值為前端回報
+  var pubName = cleanText_(field_(pub, 'name'), 30);
+  var pubGender = field_(pub, 'gender') === 'female' ? 'female' : 'male';
+  var privLevel = priv.fields ? cleanText_(field_(priv, 'level'), 10) : '';
+  var changeLines = [], seen = {};
+  (Array.isArray(data.changes) ? data.changes.slice(0, 5) : []).forEach(function (c) {
+    if (!c || seen[c.field]) return;
+    seen[c.field] = true;
+    if (c.field === 'name' && cleanText_(c.to, 30) === pubName &&
+        cleanText_(c.from, 30) && cleanText_(c.from, 30) !== pubName)
+      changeLines.push('姓名：' + cleanText_(c.from, 30) + ' → ' + pubName);
+    else if (c.field === 'gender' && c.to === pubGender &&
+        (c.from === 'female' || c.from === 'male') && c.from !== pubGender)
+      changeLines.push('性別：' + (c.from === 'female' ? '女' : '男') +
+        ' → ' + (pubGender === 'female' ? '女' : '男'));
+    else if (c.field === 'level' && privLevel &&
+        cleanText_(c.to, 10) === privLevel &&
+        cleanText_(c.from, 10) && cleanText_(c.from, 10) !== privLevel)
+      changeLines.push('程度：' + cleanText_(c.from, 10) + ' → ' + privLevel);
+    else if (c.field === 'contact' && priv.fields)
+      changeLines.push('聯絡方式已變更（新內容請至管理名單查看）');
+    else if (c.field === 'note' && priv.fields)
+      changeLines.push('備註已變更（新內容請至管理名單查看）');
+  });
+  if (!changeLines.length) return reply_('no verified change');
+  var quota = cancelEditQuota_(props, false, sessionId);
+  if (!quota) return reply_('daily limit');
+
+  var roster = rosterState_(sess, sessionId);
+  var statusLine = '';
+  if (roster) {
+    roster.docs.forEach(function (d, i) {
+      if (d.name.split('/').pop() !== signupId) return;
+      statusLine = i < roster.effective
+        ? '目前狀態：正式名單（第 ' + (i + 1) + ' 位）'
+        : '目前狀態：候補（第 ' + (i - roster.effective + 1) + ' 位）';
+    });
+  }
+  var lines = ['有臨打報名被編輯。', '',
+    '場次：' + sessionDetail_(sess),
+    '報名者：' + pubName + '（' + (pubGender === 'female' ? '女' : '男') + '）'];
+  if (statusLine) lines.push(statusLine);
+  lines.push('變更內容：');
+  changeLines.forEach(function (l) { lines.push('・' + l); });
+  lines.push('', '查看名單：' + SITE_URL);
+  MailApp.sendEmail(ADMIN_EMAIL,
+    '編輯報名：' + pubName + '（' + sessionLabel_(sess) + '）', lines.join('\n'));
+  props.setProperty(dedupeKey, '1');
+  commitCancelEditQuota_(props, quota);
+  return reply_('sent');
 }
